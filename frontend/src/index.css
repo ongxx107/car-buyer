@@ -1,0 +1,101 @@
+@import "tailwindcss";
+
+/* Semantic colour tokens. Components only use these names, so the dark theme below
+   is a matter of swapping the values. */
+@theme {
+  --font-sans:
+    ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial,
+    sans-serif;
+
+  --color-canvas: #f6f5f1;
+  --color-surface: #ffffff;
+  --color-sunken: #efede7;
+  --color-line: #dfdcd4;
+  --color-ink: #1d1c1a;
+  --color-muted: #625e56;
+
+  --color-accent: #0f5f55;
+  --color-accent-strong: #0a4a42;
+  --color-accent-soft: #e0f0ec;
+  --color-on-accent: #ffffff;
+
+  --color-good: #1c6e45;
+  --color-good-soft: #e3f3ea;
+  --color-warn: #855000;
+  --color-warn-soft: #faefd9;
+  --color-bad: #a8261f;
+  --color-bad-soft: #fbe8e6;
+
+  --animate-rise: rise 0.25s ease-out both;
+
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-canvas: #131312;
+    --color-surface: #1c1c1a;
+    --color-sunken: #262623;
+    --color-line: #363531;
+    --color-ink: #edece8;
+    --color-muted: #a6a299;
+
+    --color-accent: #58c7b6;
+    --color-accent-strong: #7ad6c8;
+    --color-accent-soft: #16322e;
+    --color-on-accent: #06211d;
+
+    --color-good: #74d19c;
+    --color-good-soft: #163123;
+    --color-warn: #f0b962;
+    --color-warn-soft: #382a11;
+    --color-bad: #f39088;
+    --color-bad-soft: #3a1b18;
+  }
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    background: var(--color-canvas);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+
+  button:not(:disabled),
+  summary {
+    cursor: pointer;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-line) transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
+}

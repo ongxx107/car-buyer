@@ -1,7 +1,7 @@
 """Score a brain on the golden set.
 
     python -m evals.run                    # rule-based brain: free, deterministic
-    python -m evals.run --brain claude --yes   # sends about 90 billed API requests
+    python -m evals.run --brain claude --yes   # sends about 85 billed API requests
 
 The same two steps the graph runs are run here — `decide` on every message, then
 `extract_filters` — followed by the same normalisation, so the score reflects what

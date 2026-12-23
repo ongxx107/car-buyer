@@ -1,4 +1,4 @@
-"""Re-create the demo inventory:  python -m app.seed [--size 600]"""
+"""Re-create the demo inventory:  python -m app.seed [--size 1500]"""
 
 import argparse
 import asyncio

@@ -12,7 +12,7 @@ import argparse
 import asyncio
 import json
 import sys
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -194,6 +194,12 @@ async def main() -> int:
 
     outcomes = await asyncio.gather(*(guarded(case) for case in cases))
     summary = report(name, list(outcomes))
+    if spent := getattr(brain, "usage", None):
+        summary["usage"] = asdict(spent)
+        print(
+            f"\nAPI usage: {spent.requests} requests, {spent.input_tokens:,} input tokens, "
+            f"{spent.output_tokens:,} output tokens"
+        )
 
     RESULTS_DIR.mkdir(exist_ok=True)
     path = RESULTS_DIR / f"{args.brain}.json"

@@ -2,6 +2,7 @@
 
 import json
 import logging
+from dataclasses import dataclass
 from typing import Any, TypeVar
 
 import anthropic
@@ -31,6 +32,18 @@ MAX_TOKENS = 16_000
 ATTEMPTS = 2
 
 
+@dataclass
+class Usage:
+    """Tokens of the replies received so far. Output includes thinking tokens.
+
+    A reply the SDK could not parse at all is not counted, so this is a lower bound.
+    """
+
+    requests: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+
+
 class ClaudeBrain:
     def __init__(
         self,
@@ -45,6 +58,7 @@ class ClaudeBrain:
         self._effort = effort
         self._fallbacks = fallbacks
         self.name = model
+        self.usage = Usage()
 
     async def check(self) -> None:
         """Verify credentials and model availability without spending tokens."""
@@ -115,6 +129,7 @@ class ClaudeBrain:
             except anthropic.APIConnectionError as exc:
                 raise BrainError("the Anthropic API could not be reached") from exc
 
+            self._count(response)
             if response.stop_reason == "refusal":
                 raise BrainError("the model declined the request")
             if response.stop_reason == "end_turn" and response.parsed_output is not None:
@@ -124,3 +139,9 @@ class ClaudeBrain:
             logger.warning("%s: %s (attempt %d)", schema.__name__, last_problem, attempt)
 
         raise BrainError(last_problem)
+
+    def _count(self, response: Any) -> None:
+        billed = getattr(response, "usage", None)
+        self.usage.requests += 1
+        self.usage.input_tokens += getattr(billed, "input_tokens", 0) or 0
+        self.usage.output_tokens += getattr(billed, "output_tokens", 0) or 0

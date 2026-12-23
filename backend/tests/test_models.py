@@ -11,3 +11,10 @@ def test_title_does_not_repeat_a_model_name_the_variant_already_carries(listings
 def test_no_generated_listing_has_a_stuttering_title(listings):
     for car in listings:
         assert f"{car.model} {car.model}" not in car.title, car.title
+
+
+def test_the_fact_line_given_to_the_model_names_the_colour(listings):
+    # Colour is not a search filter, so this line is the only way a model learns it.
+    car = listings[0].model_copy(update={"color": "Red"})
+
+    assert "| colour red |" in car.one_line()

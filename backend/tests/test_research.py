@@ -73,6 +73,22 @@ async def test_engines_are_tried_in_order_until_one_answers():
     assert asked == ["first", "second", "third"]
 
 
+async def test_results_without_a_real_web_address_are_not_sources():
+    def fetch(query: str, max_results: int, engine: str) -> list[dict]:
+        if engine == "redirects":  # seen live: an engine answering with its own redirect paths
+            return [{"title": "T", "href": "/go/v1/AcQbz", "body": "B"}]
+        return [
+            {"title": "Bad", "href": "javascript:alert(1)", "body": "B"},
+            {"title": "Good", "href": "https://example.org/karoq", "body": "B"},
+        ]
+
+    search = KeylessWebSearch(["redirects", "mixed"], fetch=fetch)
+
+    assert await search.search("karoq reliability", 4) == [
+        SearchHit("Good", "https://example.org/karoq", "B")
+    ]
+
+
 async def test_search_fails_only_when_every_engine_fails():
     def fetch(query: str, max_results: int, engine: str) -> list[dict]:
         raise RuntimeError(f"{engine} is down")

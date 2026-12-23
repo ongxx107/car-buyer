@@ -82,15 +82,20 @@ class KeylessWebSearch:
                 logger.info("web search via %s failed: %r", engine, error)
                 last_error = error
                 continue
+            # Some engines hand back their own redirect paths ("/go/v1/…") instead of the
+            # page address. A source the buyer cannot open is no source, so those are
+            # skipped, and an engine that returns nothing else counts as not answering.
             hits = [
                 SearchHit(
                     title=r.get("title", ""), url=r.get("href", ""), snippet=r.get("body", "")
                 )
                 for r in raw
-                if r.get("href")
+                if str(r.get("href") or "").startswith(("https://", "http://"))
             ]
             if hits:
                 return hits
+            if raw:
+                logger.info("web search via %s returned no usable links", engine)
         if last_error is not None:
             raise last_error
         return []

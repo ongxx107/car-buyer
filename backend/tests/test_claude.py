@@ -12,7 +12,7 @@ import httpx2
 import pytest
 
 from app.agent.brain import BrainError
-from app.agent.claude import FALLBACK_BETA, ClaudeBrain
+from app.agent.claude import FALLBACK_BETA, ClaudeBrain, Usage
 from app.agent.schemas import TurnContext, TurnDecision
 
 DECISION = {"action": "search", "needs": ["SUV"], "listing_number": None, "reply": "On it."}
@@ -110,6 +110,15 @@ async def test_unusable_reply_is_discarded_and_the_request_resent(first):
 
     assert decision.action == "search"
     assert len(api.requests) == 2
+
+
+async def test_token_usage_is_added_up_including_discarded_replies():
+    rejected = httpx2.Response(200, json=message("", "schema_enforcement_failed"))
+    api = FakeAPI(rejected, ok(DECISION))
+    brain = api.brain()
+    await brain.decide(CTX)
+
+    assert brain.usage == Usage(requests=2, input_tokens=20, output_tokens=20)
 
 
 async def test_gives_up_after_two_unusable_replies():

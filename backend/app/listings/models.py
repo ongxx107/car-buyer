@@ -132,6 +132,7 @@ class Listing(BaseModel):
         if self.electric_range_km:
             parts.append(f"{self.electric_range_km} km range")
         parts += [
+            f"colour {self.color.lower()}",
             self.city,
             self.seller_type,
             f"{self.owners} owner{'s' if self.owners != 1 else ''}",

@@ -3,8 +3,9 @@
 import asyncio
 import json
 import logging
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Protocol
 
 from psycopg_pool import AsyncConnectionPool
 
@@ -37,24 +38,69 @@ class WebSearch(Protocol):
     async def search(self, query: str, max_results: int) -> list[SearchHit]: ...
 
 
-class DuckDuckGoSearch:
-    """Keyless web search through the `ddgs` package."""
+Fetch = Callable[[str, int, str], list[dict[str, Any]]]
 
-    def __init__(self, timeout_s: float = 12.0) -> None:
-        self._timeout_s = timeout_s
+DEFAULT_ENGINES = ("duckduckgo", "yahoo", "startpage", "brave", "mojeek")
 
-    async def search(self, query: str, max_results: int) -> list[SearchHit]:
+
+def _ddgs_fetch(timeout_s: float) -> Fetch:
+    def fetch(query: str, max_results: int, engine: str) -> list[dict[str, Any]]:
         from ddgs import DDGS  # imported lazily: only needed when web search is on
 
-        def run() -> list[dict]:
-            return DDGS(timeout=int(self._timeout_s)).text(query, max_results=max_results)
+        return DDGS(timeout=int(timeout_s)).text(query, max_results=max_results, backend=engine)
 
-        raw = await asyncio.wait_for(asyncio.to_thread(run), timeout=self._timeout_s + 3)
-        return [
-            SearchHit(title=r.get("title", ""), url=r.get("href", ""), snippet=r.get("body", ""))
-            for r in raw
-            if r.get("href")
-        ]
+    return fetch
+
+
+class KeylessWebSearch:
+    """Web search without an API key, through the `ddgs` package.
+
+    ddgs reads the public result pages of search engines, and those rate-limit
+    unpredictably. The engines are therefore tried one after the other until one
+    answers. ddgs' own "auto" mode is avoided on purpose: it always asks two
+    encyclopedias first, and those say little about how a used car holds up.
+
+    Only the make, model and year of a listing are ever sent — never the buyer's words.
+    """
+
+    def __init__(
+        self,
+        engines: Sequence[str] = DEFAULT_ENGINES,
+        timeout_s: float = 8.0,
+        fetch: Fetch | None = None,
+    ) -> None:
+        self._engines = tuple(engines)
+        self._timeout_s = timeout_s
+        self._fetch = fetch or _ddgs_fetch(timeout_s)
+
+    def _run(self, query: str, max_results: int) -> list[SearchHit]:
+        last_error: Exception | None = None
+        for engine in self._engines:
+            try:
+                raw = self._fetch(query, max_results, engine)
+            except Exception as error:  # ddgs raises its own types per engine and failure
+                logger.info("web search via %s failed: %r", engine, error)
+                last_error = error
+                continue
+            hits = [
+                SearchHit(
+                    title=r.get("title", ""), url=r.get("href", ""), snippet=r.get("body", "")
+                )
+                for r in raw
+                if r.get("href")
+            ]
+            if hits:
+                return hits
+        if last_error is not None:
+            raise last_error
+        return []
+
+    async def search(self, query: str, max_results: int) -> list[SearchHit]:
+        # One deadline for the whole fallback chain, so a report never waits on it for long.
+        deadline = self._timeout_s * 2 + 3
+        return await asyncio.wait_for(
+            asyncio.to_thread(self._run, query, max_results), timeout=deadline
+        )
 
 
 class ResearchCache(Protocol):

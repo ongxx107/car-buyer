@@ -111,7 +111,11 @@ class Listing(BaseModel):
     @computed_field  # type: ignore[prop-decorator]
     @property
     def title(self) -> str:
-        return f"{self.year} {self.make} {self.model} {self.variant}"
+        # Some variants already carry the model name ("EQA 250" for an EQA, "500e" for a 500).
+        name = (
+            self.variant if self.variant.startswith(self.model) else f"{self.model} {self.variant}"
+        )
+        return f"{self.year} {self.make} {name}"
 
     def one_line(self) -> str:
         """Compact, fact-only description used in prompts and plain-text messages."""

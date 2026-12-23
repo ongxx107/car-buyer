@@ -30,6 +30,7 @@ services:
       ANTHROPIC_EFFORT: ${ANTHROPIC_EFFORT:-low}
       ANTHROPIC_FALLBACKS: ${ANTHROPIC_FALLBACKS:-true}
       WEB_SEARCH: ${WEB_SEARCH:-true}
+      WEB_SEARCH_ENGINES: ${WEB_SEARCH_ENGINES:-duckduckgo,yahoo,startpage,brave,mojeek}
     ports:
       - "127.0.0.1:${API_PORT:-8001}:8000"
     depends_on:

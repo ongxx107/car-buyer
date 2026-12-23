@@ -1,4 +1,6 @@
-from app.research import Researcher, SearchHit
+import pytest
+
+from app.research import KeylessWebSearch, Researcher, SearchHit
 from tests.fakes import FakeSearch, MemoryCache
 
 
@@ -50,3 +52,30 @@ async def test_long_titles_are_cut_at_a_word_boundary(listings):
 
     assert title.endswith("…") and len(title) <= 91
     assert glued.startswith(title[:-1]) and not title[:-1].endswith(" ")
+
+
+async def test_engines_are_tried_in_order_until_one_answers():
+    asked: list[str] = []
+
+    def fetch(query: str, max_results: int, engine: str) -> list[dict]:
+        asked.append(engine)
+        if engine == "first":
+            raise RuntimeError("rate limited")
+        if engine == "second":
+            return []  # answered, but with nothing
+        return [{"title": "T", "href": "https://example.org", "body": "B"}, {"title": "no link"}]
+
+    search = KeylessWebSearch(["first", "second", "third", "fourth"], fetch=fetch)
+
+    assert await search.search("golf reliability", 4) == [
+        SearchHit("T", "https://example.org", "B")
+    ]
+    assert asked == ["first", "second", "third"]
+
+
+async def test_search_fails_only_when_every_engine_fails():
+    def fetch(query: str, max_results: int, engine: str) -> list[dict]:
+        raise RuntimeError(f"{engine} is down")
+
+    with pytest.raises(RuntimeError, match="b is down"):
+        await KeylessWebSearch(["a", "b"], fetch=fetch).search("q", 4)

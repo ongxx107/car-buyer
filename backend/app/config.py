@@ -27,9 +27,15 @@ class Settings(BaseSettings):
     anthropic_fallbacks: bool = True
 
     web_search: bool = True
+    # Search engines to try, in order (see app/research.py). Comma-separated in the environment.
+    web_search_engines: str = "duckduckgo,yahoo,startpage,brave,mojeek"
     auto_seed: bool = True
     seed_size: int = 1500
     log_level: str = "INFO"
+
+    @property
+    def search_engines(self) -> list[str]:
+        return [name.strip() for name in self.web_search_engines.split(",") if name.strip()]
 
 
 @lru_cache

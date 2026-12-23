@@ -22,7 +22,7 @@ from app.api.sessions import PostgresSessionStore
 from app.config import Settings, get_settings
 from app.db import create_pool, run_migrations
 from app.listings.repository import ListingSource, PostgresInventory
-from app.research import DuckDuckGoSearch, PostgresResearchCache, Researcher
+from app.research import KeylessWebSearch, PostgresResearchCache, Researcher
 from app.seed.generator import seed_if_empty
 
 logger = logging.getLogger(__name__)
@@ -79,6 +79,9 @@ async def describe_app(
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     logging.basicConfig(level=settings.log_level)
+    # HTTP client libraries log every request at INFO; that drowns out the agent's own lines.
+    for noisy in ("httpx2", "primp"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
 
     pool = create_pool(settings.database_url)
     await pool.open(wait=True, timeout=30)
@@ -94,7 +97,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         source = PostgresInventory(pool)
         brain, fallback, brain_info = await choose_brain(settings, OfflineBrain(source.facets))
         researcher = Researcher(
-            DuckDuckGoSearch() if settings.web_search else None, PostgresResearchCache(pool)
+            KeylessWebSearch(settings.search_engines) if settings.web_search else None,
+            PostgresResearchCache(pool),
         )
         graph = build_graph(AgentDeps(brain, source, researcher, fallback), checkpointer)
 

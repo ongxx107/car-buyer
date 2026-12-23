@@ -2,6 +2,8 @@
 #   docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
 services:
   backend:
+    # Its own image name, so the dev and prod builds do not overwrite each other.
+    image: car-buyer-backend-dev
     build:
       target: dev
     environment:
@@ -12,6 +14,7 @@ services:
       - ./backend:/app
 
   frontend:
+    image: car-buyer-frontend-dev
     build:
       target: dev
     environment:

@@ -1,0 +1,217 @@
+"""The workflow end to end, driven exactly as the API drives it."""
+
+from langgraph.checkpoint.memory import InMemorySaver
+
+from app.agent.nodes import message_text
+from app.agent.offline import OfflineBrain
+from app.agent.schemas import (
+    FilterExtraction,
+    ListingReport,
+    RankedPick,
+    Ranking,
+    SourcedClaim,
+    TurnDecision,
+)
+from app.listings.filters import RELAX_STEPS, SearchFilters
+from app.research import Researcher, SearchHit
+from tests.conftest import Conversation
+from tests.fakes import FakeSearch, FakeSource, ScriptedBrain
+
+
+def last_message(state: dict):
+    return state["messages"][-1]
+
+
+def kind(message) -> str:
+    return message.additional_kwargs.get("kind", "text")
+
+
+async def test_starts_with_a_greeting_and_waits(conversation):
+    chat = await conversation()
+    snapshot = await chat.snapshot()
+
+    assert snapshot.next == ("wait_for_user",)
+    assert len(snapshot.interrupts) == 1
+    assert "400 listings" in message_text(snapshot.values["messages"][0])
+
+
+async def test_search_inspect_and_end(conversation):
+    chat = await conversation()
+
+    state = await chat.say("automatic SUV under 30k")
+    assert chat.nodes_run() == [
+        "wait_for_user", "understand", "build_filters", "search_inventory", "rank_listings",
+    ]  # fmt: skip
+    assert state["filters"]["body_types"] == ["suv"]
+    assert state["filters"]["price_max_eur"] == 30_000
+    assert 1 <= len(state["shown"]) <= 5
+    assert kind(last_message(state)) == "listings"
+    assert "Gearbox: automatic" in state["needs"]
+
+    state = await chat.say("tell me more about number 2")
+    assert chat.nodes_run() == ["wait_for_user", "understand", "research_listing"]
+    assert state["selected_listing_id"] == state["shown"][1]["listing"]["id"]
+    report = last_message(state)
+    assert kind(report) == "report"
+    assert report.additional_kwargs["payload"]["listing"]["id"] == state["selected_listing_id"]
+
+    state = await chat.say("thanks, bye")
+    assert state["status"] == "ended"
+    assert (await chat.snapshot()).next == ()
+
+
+async def test_each_step_announces_itself(conversation):
+    chat = await conversation()
+    await chat.say("diesel estate under 20000")
+
+    announced = [event["node"] for event in chat.custom_events("step")]
+    assert announced == ["understand", "build_filters", "search_inventory", "rank_listings"]
+
+
+async def test_refining_the_search_keeps_earlier_needs(conversation, source):
+    chat = await conversation()
+    await chat.say("SUV under 30k")
+    state = await chat.say("actually it has to be electric")
+
+    assert state["filters"]["body_types"] == ["suv"]
+    assert state["filters"]["fuel_types"] == ["electric"]
+    assert len(source.searches) == 2
+
+
+async def test_relaxes_one_constraint_at_a_time_until_something_matches(make_graph, listings):
+    def matcher(filters: SearchFilters):
+        # Nothing matches while the search is limited to one city or has required equipment.
+        return [] if filters.cities or filters.features else listings[:3]
+
+    source = FakeSource(listings, matcher)
+    chat = await Conversation(make_graph(src=source)).start()
+    state = await chat.say("SUV in Munich with tow bar under 30k")
+
+    assert chat.nodes_run().count("relax_filters") == 2
+    assert [entry["key"] for entry in state["relaxations"]] == ["cities", "features"]
+    assert state["requested_filters"]["cities"] == ["Munich"]  # the original ask is kept
+    assert state["filters"]["cities"] == []
+    payload = last_message(state).additional_kwargs["payload"]
+    assert len(payload["relaxations"]) == 2
+    assert "Nothing matched exactly" in message_text(last_message(state))
+
+
+async def test_explains_an_empty_result_and_keeps_listening(make_graph, listings):
+    def matcher(filters: SearchFilters):
+        return [] if filters.makes else listings[:7]
+
+    source = FakeSource(listings, matcher)
+    chat = await Conversation(make_graph(src=source)).start()
+    state = await chat.say("Porsche under 9000 with less than 20,000 km")
+
+    assert chat.nodes_run()[-1] == "no_results"
+    assert chat.nodes_run().count("relax_filters") <= len(RELAX_STEPS)
+    text = message_text(last_message(state))
+    assert "could not find" in text
+    assert "Without “Porsche”: 7 matches" in text
+    assert state["shown"] == []
+    assert (await chat.snapshot()).next == ("wait_for_user",)
+
+
+async def test_off_topic_message_does_not_search(conversation, source):
+    chat = await conversation()
+    state = await chat.say("what's the weather like tomorrow")
+
+    assert state["decision"]["action"] == "off_topic"
+    assert source.searches == []
+    assert (await chat.snapshot()).next == ("wait_for_user",)
+
+
+async def test_inspect_request_for_a_listing_that_is_not_on_screen_is_caught(make_graph, source):
+    brain = ScriptedBrain(
+        decisions=[
+            TurnDecision(action="inspect_listing", needs=[], listing_number=3, reply="Sure!")
+        ]
+    )
+    chat = await Conversation(make_graph(brain=brain)).start()
+    state = await chat.say("show me number 3")
+
+    assert state["decision"]["action"] == "ask_user"
+    assert "no listings on screen" in message_text(last_message(state))
+    assert chat.nodes_run() == ["wait_for_user", "understand"]
+
+
+async def test_listing_ids_invented_by_the_model_never_reach_the_buyer(
+    make_graph, listings, source
+):
+    real = listings[0]
+    brain = ScriptedBrain(
+        decisions=[TurnDecision(action="search", needs=["any car"], listing_number=None, reply="")],
+        filters=FilterExtraction.from_filters(SearchFilters()),
+        ranking=Ranking(
+            summary="Two picks.",
+            picks=[
+                RankedPick(listing_id="inv-99999", reason="Invented."),
+                RankedPick(listing_id=real.id, reason="Real."),
+                RankedPick(listing_id=real.id, reason="Duplicate."),
+            ],
+        ),
+    )
+    chat = await Conversation(make_graph(brain=brain)).start()
+    state = await chat.say("anything")
+
+    assert [item["listing"]["id"] for item in state["shown"]] == [real.id]
+
+
+async def test_reliability_claims_without_a_real_source_are_removed(make_graph, listings, source):
+    hits = [SearchHit("Owner reports", "https://example.org/a", "Timing chain stretch reported.")]
+    brain = ScriptedBrain(
+        decisions=[
+            TurnDecision(action="search", needs=["any car"], listing_number=None, reply=""),
+            TurnDecision(action="inspect_listing", needs=["any car"], listing_number=1, reply=""),
+        ],
+        filters=FilterExtraction.from_filters(SearchFilters()),
+        ranking=lambda ctx: Ranking(
+            summary="One.", picks=[RankedPick(listing_id=ctx.candidates[0].id, reason="Fits.")]
+        ),
+        report=ListingReport(
+            verdict="Fine.",
+            strengths=[],
+            concerns=[],
+            known_issues=[
+                SourcedClaim(claim="Timing chain can stretch.", source_numbers=[1]),
+                SourcedClaim(claim="Gearbox fails at 60,000 km.", source_numbers=[7]),
+                SourcedClaim(claim="Rust on the sills.", source_numbers=[]),
+            ],
+            questions_for_seller=[],
+            evidence_gaps=[],
+        ),
+    )
+    researcher = Researcher(FakeSearch(hits))
+    chat = await Conversation(make_graph(brain=brain, researcher=researcher)).start()
+    await chat.say("anything")
+    state = await chat.say("number 1")
+
+    report = last_message(state).additional_kwargs["payload"]["report"]
+    assert [issue["claim"] for issue in report["known_issues"]] == ["Timing chain can stretch."]
+    assert any("2 reliability claims removed" in gap for gap in report["evidence_gaps"])
+
+
+async def test_falls_back_to_rules_when_the_model_fails(make_graph, source):
+    failing = ScriptedBrain(fail=("decide", "extract_filters", "rank"))
+    graph = make_graph(brain=failing, fallback=OfflineBrain(source.facets))
+    chat = await Conversation(graph).start()
+    state = await chat.say("automatic SUV under 30k")
+
+    assert kind(last_message(state)) == "listings"
+    assert last_message(state).additional_kwargs["degraded"] is True
+    assert len(chat.custom_events("notice")) == 3
+    assert [step for step, _ in failing.calls] == ["decide", "extract_filters", "rank"]
+
+
+async def test_a_paused_conversation_resumes_on_a_fresh_graph(make_graph):
+    checkpointer = InMemorySaver()
+    first = await Conversation(make_graph(checkpointer=checkpointer), "restart").start()
+    await first.say("SUV under 30k")
+
+    # A new graph object stands in for a restarted process sharing the same checkpoints.
+    second = Conversation(make_graph(checkpointer=checkpointer), "restart")
+    state = await second.say("number 1")
+
+    assert kind(last_message(state)) == "report"
+    assert len([m for m in state["messages"] if m.type == "human"]) == 2

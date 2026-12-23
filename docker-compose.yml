@@ -21,16 +21,16 @@ services:
     build:
       context: ./backend
       target: prod
+    # The agent's settings (see .env.example) are read from .env and from nowhere else.
+    # They are deliberately not written as ${ANTHROPIC_API_KEY}: Compose resolves that
+    # from the host shell first, so a stale key exported there would silently replace
+    # the one in .env. The file is optional; without it the app uses its defaults and
+    # runs in offline (rule-based) mode.
+    env_file:
+      - path: .env
+        required: false
     environment:
       DATABASE_URL: postgresql://carbuyer:carbuyer@db:5432/carbuyer
-      # Optional. Without a key the agent runs in offline (rule-based) mode.
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      AGENT_BRAIN: ${AGENT_BRAIN:-auto}
-      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-opus-5-6}
-      ANTHROPIC_EFFORT: ${ANTHROPIC_EFFORT:-low}
-      ANTHROPIC_FALLBACKS: ${ANTHROPIC_FALLBACKS:-true}
-      WEB_SEARCH: ${WEB_SEARCH:-true}
-      WEB_SEARCH_ENGINES: ${WEB_SEARCH_ENGINES:-duckduckgo,yahoo,startpage,brave,mojeek}
     ports:
       - "127.0.0.1:${API_PORT:-8001}:8000"
     depends_on:

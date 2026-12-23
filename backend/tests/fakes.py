@@ -7,24 +7,11 @@ from app.agent.brain import BrainError
 from app.agent.schemas import Evidence
 from app.api.dto import SessionSummary
 from app.listings.filters import SearchFilters
-from app.listings.models import Facets, Listing, MarketContext
+from app.listings.models import Facets, Listing, MarketContext, summarise
 from app.listings.repository import ListingSource, SearchResult
 from app.research import SearchHit
 
-
-def facets_of(listings: list[Listing]) -> Facets:
-    makes: dict[str, set[str]] = {}
-    for listing in listings:
-        makes.setdefault(listing.make, set()).add(listing.model)
-    return Facets(
-        total=len(listings),
-        makes={make: sorted(models) for make, models in sorted(makes.items())},
-        cities=sorted({listing.city for listing in listings}),
-        price_min_eur=min(listing.price_eur for listing in listings),
-        price_max_eur=max(listing.price_eur for listing in listings),
-        year_min=min(listing.year for listing in listings),
-        year_max=max(listing.year for listing in listings),
-    )
+facets_of = summarise
 
 
 class FakeSource(ListingSource):

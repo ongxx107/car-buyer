@@ -152,6 +152,22 @@ class Facets(BaseModel):
     year_max: int
 
 
+def summarise(listings: list[Listing]) -> Facets:
+    """Facets of an in-memory set of listings (the database computes its own in SQL)."""
+    makes: dict[str, set[str]] = {}
+    for listing in listings:
+        makes.setdefault(listing.make, set()).add(listing.model)
+    return Facets(
+        total=len(listings),
+        makes={make: sorted(models) for make, models in sorted(makes.items())},
+        cities=sorted({listing.city for listing in listings}),
+        price_min_eur=min(listing.price_eur for listing in listings),
+        price_max_eur=max(listing.price_eur for listing in listings),
+        year_min=min(listing.year for listing in listings),
+        year_max=max(listing.year for listing in listings),
+    )
+
+
 class MarketContext(BaseModel):
     """How one listing compares with similar cars in the same inventory."""
 

@@ -19,7 +19,7 @@ filters it applied.
 
 ## Quick start
 
-You need Docker. Nothing else is installed on your machine.
+You need Docker with Compose 2.24 or newer. Nothing else is installed on your machine.
 
 ```bash
 docker compose up --build
@@ -36,8 +36,10 @@ cp .env.example .env      # then set ANTHROPIC_API_KEY
 docker compose up --build
 ```
 
-The containers read `ANTHROPIC_API_KEY` from `.env`. If you run the backend outside
-Docker, the SDK also accepts a browser sign-in:
+The backend container takes its settings from `.env` and from nowhere else. An
+`ANTHROPIC_API_KEY` exported in your shell is ignored, so a stale one cannot
+quietly replace the key in the file. If you run the backend outside Docker, the SDK
+also accepts a browser sign-in:
 
 ```bash
 ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
@@ -155,28 +157,41 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml \
   run --rm backend python -m evals.run
 ```
 
-Result for the rule-based brain:
+| Group | Rules | Claude | What it covers |
+| --- | --- | --- | --- |
+| explicit | 9 / 9 | 9 / 9 | budget, mileage, fuel, gearbox, seats, power, equipment |
+| models | 6 / 7 | 5 / 7 | brands and model families |
+| negation | 4 / 4 | 4 / 4 | "not a diesel", "no SUVs", "anything but electric" |
+| traps | 5 / 5 | 5 / 5 | "heated seats" is not SEAT, "mini budget" is not MINI |
+| multi-turn | 6 / 6 | 5 / 6 | widening, replacing and taking back constraints |
+| context | 0 / 2 | 2 / 2 | "my last car was a diesel Passat, now I want…" |
+| soft | 0 / 3 | 3 / 3 | "ideally a hybrid, but not a must" |
+| robustness | 0 / 3 | 3 / 3 | typos, German, numbers written as words |
+| **all** | **30 / 39** | **36 / 39** | |
+| cases with an invented constraint | 5 | 1 | |
 
-| Group | Passed | What it covers |
-| --- | --- | --- |
-| explicit | 9 / 9 | budget, mileage, fuel, gearbox, seats, power, equipment |
-| models | 6 / 7 | brands and model families; fails on a brand that is not in stock |
-| negation | 4 / 4 | "not a diesel", "no SUVs", "anything but electric" |
-| traps | 5 / 5 | "heated seats" is not SEAT, "mini budget" is not MINI |
-| multi-turn | 6 / 6 | widening, replacing and taking back constraints |
-| context | 0 / 2 | "my last car was a diesel Passat, now I want…" |
-| soft | 0 / 3 | "ideally a hybrid, but not a must" |
-| robustness | 0 / 3 | typos, German, numbers written as words |
-| **all** | **30 / 39** | |
+Read the two columns differently.
 
-Read this table with care. The rules were written while looking at cases like the
-first five groups, so those rows are a regression check, not a held-out score. The
-last three groups are where pattern matching stops working, and they are the
-reason a model is in the loop.
+**Rules.** They were written while looking at cases like the first five groups, so
+those rows are a regression check, not a held-out score. The last three groups are
+where pattern matching stops working, and they are the reason a model is in the
+loop.
 
-Claude has not been scored here yet. With a key in `.env`, add
-`--brain claude --yes` to the command above; it sends about 85 small, billed
-requests.
+**Claude.** `claude-opus-5-6` at effort `low`, one run on 24 December 2026. The
+prompts were not tuned against this set, and the set was not changed after the
+run. It is a single run, so the run-to-run spread is not known. The three misses
+are differences of reading rather than slips:
+
+- "VW Golf, from 2019": it searched for the Golf only, the set also expects the
+  estate (Golf Variant).
+- "something like a Tesla Model 3": it searched for sedans instead of that model,
+  which is arguably the better reading of "something like".
+- "electric SUV", then "actually make it a hybrid estate": it included plug-in
+  hybrids with the hybrids.
+
+To repeat the Claude run, add `--brain claude --yes` to the command above. It
+sends 84 requests (about 190,000 input and 11,500 output tokens, roughly $1 at
+the time of writing) and prints the token count at the end.
 
 ## Stack
 
@@ -226,7 +241,7 @@ The ports are set in `.env` (`WEB_PORT`, `API_PORT`, `DB_PORT`).
 Checks:
 
 ```bash
-# backend: 132 tests, including ones against a real PostgreSQL database
+# backend: 135 tests, including ones against a real PostgreSQL database
 docker compose -f docker-compose.yml -f docker-compose.dev.yml \
   run --rm backend sh -c "ruff check . && ruff format --check . && pytest"
 

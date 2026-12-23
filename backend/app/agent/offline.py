@@ -23,7 +23,7 @@ from app.agent.schemas import (
     TurnDecision,
 )
 from app.listings.filters import SearchFilters, describe
-from app.listings.models import FUEL_TYPES, Facets, Listing, eur, km
+from app.listings.models import BODY_TYPES, FUEL_TYPES, Facets, Listing, eur, km
 
 # ------------------------------------------------------------------ vocabulary
 
@@ -65,6 +65,42 @@ _FEATURE_WORDS: dict[str, tuple[str, ...]] = {
     "heat_pump": ("heat pump",),
     "isofix": ("isofix",),
 }
+# Body-style suffixes of model names: "Octavia" should find the "Octavia Combi".
+_BODY_SUFFIX = re.compile(
+    r"\s+(?:variant|sportback|avant|coup[eé]|touring sports|touring|estate|sports tourer"
+    r"|turnier|combi|e-tron)$",
+    re.IGNORECASE,
+)
+
+# What the buyer calls a constraint when taking it back ("forget the budget").
+_FIELD_NOUNS: dict[str, tuple[str, ...]] = {
+    "budget|price limit|price cap|price": ("price_min_eur", "price_max_eur"),
+    "mileage limit|mileage|kilometres|kilometers": ("mileage_max_km",),
+    "fuel type|fuel|engine type": ("fuel_types",),
+    "gearbox|transmission": ("transmission",),
+    "body type|body style|body": ("body_types",),
+    "brand|make|manufacturer": ("makes", "models"),
+    "model": ("models",),
+    "city|location|region|area": ("cities",),
+    "age limit|age|year": ("year_min", "year_max"),
+    "range requirement|range": ("electric_range_min_km",),
+    "equipment|extras|features": ("features",),
+    "seller type|seller": ("seller_type",),
+    "power|horsepower": ("power_min_kw",),
+}
+_DROP_TEMPLATES = (
+    r"\b(?:forget|drop|remove|ignore|skip|scrap|never mind|nevermind)\s+(?:about\s+)?"
+    r"(?:the\s+|my\s+|that\s+)?(?:min(?:imum)?\s+|max(?:imum)?\s+)?(?:{noun})\b(?!\s+to\b)",
+    r"\bany\s+(?:{noun})\b",
+    r"\bno\s+(?:{noun})\s+(?:limit|restriction|requirement|preference)\b",
+    r"\b(?:{noun})\s+(?:does\s*n[o']?t|doesnt|is\s*n[o']?t|is not|does not)\s+"
+    r"(?:matter|important)\b",
+    r"\b(?:do\s*n[o']?t|do not)\s+care\s+about\s+(?:the\s+)?(?:{noun})\b",
+)
+_ANYWHERE = re.compile(r"\b(?:anywhere|all of germany|whole of germany|nationwide)\b")
+_ADDITIVE = re.compile(r"\b(?:too|also|as well|in addition|additionally)\b")
+_LIST_FIELDS = ("makes", "models", "body_types", "fuel_types", "features", "cities")
+
 _NUMBER_WORDS = {"two": 2, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9}
 _ORDINALS = {"first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5, "1st": 1, "2nd": 2}
 _ORDINALS |= {"3rd": 3, "4th": 4, "5th": 5}
@@ -171,9 +207,9 @@ def parse_preferences(text: str, facets: Facets, today: date) -> tuple[dict[str,
         r"(?:max(?:imum)?|at most|no more than|under|less than)\s+(\d{1,2})\s+years?"
     ):
         hard["year_min"] = today.year - int(m[1])
-    year_from = (
-        r"(?:from|after|since|newer than|not older than|built after|year)\s+((?:19|20)\d{2})\b"
-    )
+    if m := scan.take(r"(?:after|newer than|built after)\s+((?:19|20)\d{2})\b"):
+        hard["year_min"] = int(m[1]) + 1
+    year_from = r"(?:from|since|not older than|year)\s+((?:19|20)\d{2})\b"
     if (m := scan.take(year_from)) or (
         m := scan.take(r"\b((?:19|20)\d{2})\s*(?:or|and)\s*(?:newer|later|younger|up)\b")
     ):
@@ -197,7 +233,8 @@ def parse_preferences(text: str, facets: Facets, today: date) -> tuple[dict[str,
             hard["price_min_eur"], hard["price_max_eur"] = sorted((low, high))
     elif m := scan.take(
         r"(?:under|below|max(?:imum)?|up to|at most|no more than|less than|cheaper than"
-        r"|not over|within|budget(?:\s+(?:is|of))?)\s*(?:of\s+)?(?:about\s+|around\s+|roughly\s+)?"
+        r"|not over|within|budget(?:\s+(?:is|of|to|at))?)\s*(?:of\s+)?"
+        r"(?:about\s+|around\s+|roughly\s+)?"
         rf"€?\s*{_NUM}\s*{_THOUSAND}"
     ):
         if (value := _number(m[1], m[2])) >= 500:
@@ -223,6 +260,8 @@ def parse_preferences(text: str, facets: Facets, today: date) -> tuple[dict[str,
     bodies = _matching(scan, _BODY_WORDS)
     if bodies:
         hard["body_types"] = bodies
+    elif unwanted := _matching(scan, _BODY_WORDS, negated=True):
+        hard["body_types"] = [body for body in BODY_TYPES if body not in unwanted]
 
     fuels, excluded = [], []
     for fuel, words in _FUEL_WORDS.items():
@@ -291,18 +330,22 @@ def parse_preferences(text: str, facets: Facets, today: date) -> tuple[dict[str,
     all_models = sorted(
         {m for make in scope for m in facets.makes.get(make, [])}, key=lambda m: (len(m), m)
     )
-    found_models: list[str] = []
-    for model in reversed(all_models):  # longest names first: "Golf Variant" before "Golf"
-        needs_brand = (
-            len(model) < 3 or model.replace(" ", "").isdigit() or model.lower() in _AMBIGUOUS_MODELS
-        )
+    # Every model answers to its full name and to its family name without the body
+    # style: "Octavia" finds the "Octavia Combi", "Golf" finds "Golf" and "Golf Variant".
+    families: dict[str, set[str]] = {}
+    for model in all_models:
+        families.setdefault(model.lower(), set()).add(model)
+        families.setdefault(_BODY_SUFFIX.sub("", model).lower(), set()).add(model)
+    found_models: set[str] = set()
+    for name in sorted(families, key=lambda n: (-len(n), n)):  # longest names first
+        needs_brand = len(name) < 3 or name.replace(" ", "").isdigit() or name in _AMBIGUOUS_MODELS
         if needs_brand and not makes:
             continue
-        if scan.take(rf"(?<![\w-]){re.escape(model.lower())}(?![\w-])"):
-            # A base name stands for its whole family ("Golf" also finds "Golf Variant").
-            found_models += [m for m in all_models if m == model or m.startswith(model + " ")]
+        spelled = re.escape(name).replace(r"\-", "[- ]?")  # "c class" for "C-Class"
+        if scan.take(rf"(?<![\w-]){spelled}(?![\w-])"):
+            found_models |= families[name]
     if found_models:
-        hard["models"] = sorted(set(found_models))
+        hard["models"] = sorted(found_models)
 
     cities = [city for city in facets.cities if scan.has_word(city.lower())[0]]
     if cities:
@@ -312,16 +355,39 @@ def parse_preferences(text: str, facets: Facets, today: date) -> tuple[dict[str,
     if re.search(r"\b(?:family|kids|children|pram|stroller)\b", scan.text):
         soft["body_types"] = ["estate", "suv", "van"]
 
+    # --- constraints the buyer takes back ("forget the budget", "any fuel") ---
+    # A value stated in the same message wins: "drop the budget to 20k" sets a budget.
+    for field in _dropped_fields(scan.text):
+        hard.setdefault(
+            field, SearchFilters.model_fields[field].get_default(call_default_factory=True)
+        )
+
     return hard, soft
 
 
+def _dropped_fields(text: str) -> list[str]:
+    dropped: list[str] = []
+    for nouns, fields in _FIELD_NOUNS.items():
+        if any(re.search(template.format(noun=nouns), text) for template in _DROP_TEMPLATES):
+            dropped += fields
+    if _ANYWHERE.search(text):
+        dropped.append("cities")
+    return dropped
+
+
 def _matching(
-    scan: _Scanner, vocabulary: dict[str, tuple[str, ...]], *, remove: bool = False
+    scan: _Scanner,
+    vocabulary: dict[str, tuple[str, ...]],
+    *,
+    remove: bool = False,
+    negated: bool = False,
 ) -> list[str]:
+    """Entries the message asks for — or, with `negated`, the ones it only rejects."""
     found = []
     for key, words in vocabulary.items():
         hits = [word for word in words if scan.has_word(word)[0]]
-        if any(scan.has_word(word) == (True, False) for word in hits):
+        wanted = any(scan.has_word(word) == (True, False) for word in hits)
+        if hits and wanted != negated:
             found.append(key)
         if remove:
             # "heated seats" must not later be read as the brand SEAT.
@@ -336,6 +402,13 @@ def merge_preferences(messages: list[str], facets: Facets, today: date) -> Searc
     soft: dict[str, Any] = {}
     for message in messages:
         message_hard, message_soft = parse_preferences(message, facets, today)
+        # "diesel is fine too" widens the earlier choice instead of replacing it, and
+        # equipment wishes always add up. An emptied list means "taken back".
+        additive = bool(_ADDITIVE.search(message.lower()))
+        for field in _LIST_FIELDS:
+            new, old = message_hard.get(field), hard.get(field)
+            if new and old and (additive or field == "features"):
+                message_hard[field] = list(dict.fromkeys([*old, *new]))
         hard.update(message_hard)
         soft.update(message_soft)
     return SearchFilters.model_validate({**soft, **hard})

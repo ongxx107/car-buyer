@@ -101,6 +101,80 @@ def test_later_messages_override_earlier_ones_field_by_field(facets):
     ]
 
 
+def _merged(facets, *messages: str) -> dict:
+    """The constraints a conversation ends up with (fields left at their default omitted)."""
+    return merge_preferences(list(messages), facets, TODAY).model_dump(exclude_defaults=True)
+
+
+@pytest.mark.parametrize(
+    ("text", "models"),
+    [
+        ("Skoda Superb", ["Superb Combi"]),
+        ("an Audi A4 would be nice", ["A4 Avant"]),
+        ("BMW 3 Series", ["3 Series", "3 Series Touring"]),
+        ("Mercedes C class estate", ["C-Class Estate"]),
+        ("Toyota Corolla", ["Corolla", "Corolla Touring Sports"]),
+    ],
+)
+def test_a_family_name_finds_every_body_style_of_the_model(facets, text, models):
+    assert _merged(facets, text)["models"] == models
+
+
+def test_short_family_names_still_need_their_brand(facets):
+    assert "models" not in _merged(facets, "printed on a4 paper, tt for short")
+
+
+def test_a_rejected_body_type_is_excluded_not_ignored(facets):
+    assert _merged(facets, "no SUVs please, under 12k") == {
+        "body_types": ["hatchback", "sedan", "estate", "coupe", "convertible", "van"],
+        "price_max_eur": 12_000,
+    }
+
+
+@pytest.mark.parametrize(
+    ("reply", "gone"),
+    [
+        ("forget the budget", "price_max_eur"),
+        ("any fuel is fine", "fuel_types"),
+        ("the gearbox doesn't matter", "transmission"),
+        ("no mileage limit", "mileage_max_km"),
+        ("anywhere in Germany", "cities"),
+        ("I don't care about the brand", "makes"),
+    ],
+)
+def test_the_buyer_can_take_a_constraint_back(facets, reply, gone):
+    first = "automatic diesel Skoda in Munich under 20000 with less than 90,000 km"
+    before, after = _merged(facets, first), _merged(facets, first, reply)
+
+    assert gone in before and gone not in after
+    kept = set(before) - {gone} - ({"models"} if gone == "makes" else set())
+    assert {key: after[key] for key in kept} == {key: before[key] for key in kept}
+
+
+def test_changing_a_value_is_not_taking_it_back(facets):
+    assert _merged(facets, "SUV under 30000", "drop the budget to 20k")["price_max_eur"] == 20_000
+    assert (
+        _merged(facets, "SUV under 30000", "raise the budget to 40000")["price_max_eur"] == 40_000
+    )
+
+
+def test_too_widens_a_choice_and_equipment_adds_up(facets):
+    assert _merged(facets, "petrol hatchback", "actually diesel is fine too")["fuel_types"] == [
+        "petrol",
+        "diesel",
+    ]
+    assert _merged(facets, "petrol hatchback", "make it a diesel")["fuel_types"] == ["diesel"]
+    assert _merged(facets, "with heated seats", "and a tow bar")["features"] == [
+        "heated_seats",
+        "tow_bar",
+    ]
+
+
+def test_newer_than_a_year_excludes_that_year(facets):
+    assert _merged(facets, "newer than 2020")["year_min"] == 2021
+    assert _merged(facets, "from 2020")["year_min"] == 2020
+
+
 @pytest.mark.parametrize(
     ("text", "expected"),
     [

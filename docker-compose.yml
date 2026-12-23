@@ -1,0 +1,49 @@
+name: car-buyer
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: carbuyer
+      POSTGRES_PASSWORD: carbuyer
+      POSTGRES_DB: carbuyer
+    ports:
+      - "127.0.0.1:${DB_PORT:-5439}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U carbuyer -d carbuyer"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  backend:
+    build:
+      context: ./backend
+      target: prod
+    environment:
+      DATABASE_URL: postgresql://carbuyer:carbuyer@db:5432/carbuyer
+      # Optional. Without a key the agent runs in offline (rule-based) mode.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      AGENT_BRAIN: ${AGENT_BRAIN:-auto}
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-opus-5-6}
+      ANTHROPIC_EFFORT: ${ANTHROPIC_EFFORT:-low}
+      ANTHROPIC_FALLBACKS: ${ANTHROPIC_FALLBACKS:-true}
+      WEB_SEARCH: ${WEB_SEARCH:-true}
+    ports:
+      - "127.0.0.1:${API_PORT:-8001}:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+      target: prod
+    ports:
+      - "127.0.0.1:${WEB_PORT:-3000}:80"
+    depends_on:
+      - backend
+
+volumes:
+  pgdata:

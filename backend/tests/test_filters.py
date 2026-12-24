@@ -117,3 +117,37 @@ def test_describe_and_without_agree_on_keys():
         assert describe(without(filters, chip.key)) != chips
     assert describe(SearchFilters()) == []
     assert SearchFilters().is_unconstrained()
+
+
+def test_without_removes_exactly_what_the_chip_describes():
+    filters = SearchFilters(
+        makes=["BMW"], models=["X1"], body_types=["suv"], fuel_types=["diesel"],
+        transmission="automatic", drivetrain="awd", price_min_eur=10_000, price_max_eur=12_000,
+        year_min=2019, year_max=2021, mileage_max_km=90_000, power_min_kw=100, seats_min=5,
+        electric_range_min_km=300, features=["tow_bar", "heat_pump"], seller_type="dealer",
+        accident_free_only=True, owners_max=2, cities=["Munich"],
+    )  # fmt: skip
+    chips = describe(filters)
+    assert {"€10,000 – €12,000", "built 2019–2021"} <= {chip.label for chip in chips}
+
+    # Removing a chip leaves the other chips as they were and nothing of the removed one.
+    for key in {chip.key for chip in chips}:
+        assert describe(without(filters, key)) == [chip for chip in chips if chip.key != key]
+
+
+@pytest.mark.parametrize(
+    ("filters", "label"),
+    [
+        (SearchFilters(price_min_eur=10_000, price_max_eur=12_000), "€10,000 – €12,000"),
+        (SearchFilters(price_max_eur=12_000), "up to €12,000"),
+        (SearchFilters(price_min_eur=10_000), "from €10,000"),
+        (SearchFilters(year_min=2019, year_max=2021), "built 2019–2021"),
+        (SearchFilters(year_min=2019), "2019 or newer"),
+        (SearchFilters(year_max=2021), "2021 or older"),
+    ],
+)
+def test_without_a_range_chip_removes_both_ends(filters, label):
+    (chip,) = describe(filters)
+
+    assert chip.label == label
+    assert without(filters, chip.key) == SearchFilters()

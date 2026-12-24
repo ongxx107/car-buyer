@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { CircleAlert, LoaderCircle, WifiOff, X } from "lucide-react";
-import { useCallback, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { api } from "./api/client";
 import { AgentPanel } from "./components/AgentPanel";
 import { Composer } from "./components/Composer";
@@ -23,6 +23,18 @@ export function App() {
   const running = state.status === "running";
   const ended = state.status === "ended";
   const fresh = !state.messages.some((message) => message.role === "user");
+
+  // The sheet stands in for the side panel on small screens. When the screen becomes
+  // wide enough for the side panel (a rotated tablet, a resized window), close it:
+  // an open modal keeps the page behind it inert.
+  useEffect(() => {
+    const wide = window.matchMedia("(min-width: 64rem)"); // Tailwind's `lg`
+    const close = () => {
+      if (wide.matches) panel.current?.close();
+    };
+    wide.addEventListener("change", close);
+    return () => wide.removeEventListener("change", close);
+  }, []);
 
   const inspect = useCallback(
     (number: number) => void send(`Tell me more about number ${number}`),
@@ -125,14 +137,15 @@ export function App() {
       </div>
 
       {/* Small screens: the same panel as a modal sheet. <dialog> brings the focus
-          trap, Escape and the backdrop. */}
+          trap, Escape and the backdrop. It is never hidden with CSS while open: a
+          hidden modal would still block the page. */}
       <dialog
         ref={panel}
         aria-label="Agent state"
         onClick={(event) => {
           if (event.target === event.currentTarget) event.currentTarget.close();
         }}
-        className="m-0 ml-auto h-full max-h-none w-[min(22rem,90vw)] max-w-none overflow-y-auto border-l border-line bg-surface text-ink backdrop:bg-black/40 lg:hidden"
+        className="m-0 ml-auto h-full max-h-none w-[min(22rem,90vw)] max-w-none overflow-y-auto border-l border-line bg-surface text-ink backdrop:bg-black/40"
       >
         <div className="sticky top-0 flex justify-end bg-surface px-3 pt-3">
           <button

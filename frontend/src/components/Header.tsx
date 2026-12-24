@@ -25,7 +25,7 @@ interface Props {
 
 export function Header({ meta, sessionId, onNewChat, onOpenSession, onShowPanel }: Props) {
   return (
-    <header className="border-b border-line bg-surface">
+    <header className="relative border-b border-line bg-surface">
       <div className="mx-auto flex h-14 max-w-7xl items-center gap-3 px-4 sm:px-6">
         <img src="/favicon.svg" alt="" className="size-7" />
         <div className="min-w-0 flex-1">

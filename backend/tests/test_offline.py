@@ -158,6 +158,49 @@ def test_changing_a_value_is_not_taking_it_back(facets):
     )
 
 
+@pytest.mark.parametrize(
+    ("messages", "expected"),
+    [
+        # The newer bound contradicts the older end of the range, so that end goes.
+        (("between 20000 and 30000 euro", "actually under 15000"), {"price_max_eur": 15_000}),
+        (
+            ("between 60,000 and 70,000 euro", "ok, then up to 15,000 euro instead", "automatic"),
+            {"price_max_eur": 15_000, "transmission": "automatic"},
+        ),
+        (("under 15000", "at least €20,000"), {"price_min_eur": 20_000}),
+        (("from 2020", "before 2018"), {"year_max": 2018}),
+        (("before 2018", "2020 or newer"), {"year_min": 2020}),
+        # Bounds that still fit together are both kept.
+        (
+            ("between 20000 and 30000 euro", "under 25000 please"),
+            {"price_min_eur": 20_000, "price_max_eur": 25_000},
+        ),
+        (
+            ("under 15000", "make it between 20000 and 30000 euro"),
+            {"price_min_eur": 20_000, "price_max_eur": 30_000},
+        ),
+        (("from 2018", "before 2022"), {"year_min": 2018, "year_max": 2022}),
+    ],
+)
+def test_a_newer_bound_replaces_the_older_end_of_the_range_it_contradicts(
+    facets, messages, expected
+):
+    assert _merged(facets, *messages) == expected
+
+
+def test_a_lowered_budget_is_not_read_as_a_minimum(facets):
+    merged = merge_preferences(
+        ["petrol hatchback between 60,000 and 70,000 euro", "ok, then up to 15,000 euro instead"],
+        facets,
+        TODAY,
+    )
+    assert needs_from_filters(merged) == [
+        "Body type: hatchback",
+        "Fuel: petrol",
+        "Budget: up to €15,000",
+    ]
+
+
 def test_too_widens_a_choice_and_equipment_adds_up(facets):
     assert _merged(facets, "petrol hatchback", "actually diesel is fine too")["fuel_types"] == [
         "petrol",

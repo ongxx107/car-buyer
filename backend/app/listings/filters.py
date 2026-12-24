@@ -328,10 +328,26 @@ def relax(filters: SearchFilters, used: set[str]) -> tuple[SearchFilters, str, s
     return None
 
 
-def without(filters: SearchFilters, field: str) -> SearchFilters:
-    """Copy of the filters with one constraint removed (for "what if" counts)."""
-    default = SearchFilters.model_fields[field].get_default(call_default_factory=True)
-    return filters.model_copy(update={field: default})
+# The (minimum, maximum) fields of each range. A range is shown as one chip, so both
+# ends belong to that chip.
+RANGES: tuple[tuple[str, str], ...] = (
+    ("price_min_eur", "price_max_eur"),
+    ("year_min", "year_max"),
+)
+
+
+def without(filters: SearchFilters, key: str) -> SearchFilters:
+    """Copy of the filters without what the chip `key` describes (for "what if" counts).
+
+    The count is shown next to the chip's label, so everything the label names has
+    to go: a range chip removes its minimum and its maximum.
+    """
+    fields = next((ends for ends in RANGES if key in ends), (key,))
+    defaults = {
+        field: SearchFilters.model_fields[field].get_default(call_default_factory=True)
+        for field in fields
+    }
+    return filters.model_copy(update=defaults)
 
 
 # ------------------------------------------------------------------ description

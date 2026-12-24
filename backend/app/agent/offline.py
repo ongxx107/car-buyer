@@ -22,7 +22,7 @@ from app.agent.schemas import (
     TurnContext,
     TurnDecision,
 )
-from app.listings.filters import SearchFilters, describe
+from app.listings.filters import RANGES, SearchFilters, describe
 from app.listings.models import BODY_TYPES, FUEL_TYPES, Facets, Listing, eur, km
 
 # ------------------------------------------------------------------ vocabulary
@@ -410,6 +410,13 @@ def merge_preferences(messages: list[str], facets: Facets, today: date) -> Searc
             if new and old and (additive or field == "features"):
                 message_hard[field] = list(dict.fromkeys([*old, *new]))
         hard.update(message_hard)
+        # A new bound that contradicts the older end of its range replaces that end:
+        # "between 20k and 30k", then "under 15k" means up to 15k, not 15k to 20k.
+        for low, high in RANGES:
+            stated = [end for end in (low, high) if message_hard.get(end) is not None]
+            floor, ceiling = hard.get(low), hard.get(high)
+            if len(stated) == 1 and floor is not None and ceiling is not None and floor > ceiling:
+                del hard[high if stated == [low] else low]
         soft.update(message_soft)
     return SearchFilters.model_validate({**soft, **hard})
 

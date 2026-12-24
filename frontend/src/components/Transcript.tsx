@@ -1,5 +1,5 @@
 import { LoaderCircle } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 import type { Message, WorkflowNode } from "../api/types";
 import { latestListingsId, type StepRun } from "../state/conversation";
 import { ListingsMessage } from "./ListingsMessage";
@@ -76,7 +76,13 @@ export function Transcript({ messages, steps, workflow, running, onInspect }: Pr
 
   // Follow new content only while the reader is at the bottom; scrolling up to
   // re-read something must not be undone by the next event.
-  useEffect(() => {
+  //
+  // This has to happen in the commit that adds the content, not after the paint. The
+  // browser reports a scroll one frame late, so when two updates land in one frame
+  // (rule-based answers arrive that fast), the report of our own scroll would be
+  // measured against the content the second update added, and `onScroll` would take
+  // the distance for the reader having scrolled up.
+  useLayoutEffect(() => {
     const element = scroller.current;
     if (element && pinned.current) element.scrollTo({ top: element.scrollHeight });
   }, [messages, steps, running]);

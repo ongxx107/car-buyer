@@ -113,6 +113,21 @@ async def test_explains_an_empty_result_and_keeps_listening(make_graph, listings
     assert (await chat.snapshot()).next == ("wait_for_user",)
 
 
+async def test_what_if_count_for_a_range_is_counted_without_the_whole_range(make_graph, listings):
+    def matcher(filters: SearchFilters):
+        # Any price limit at all rules out every car.
+        priced = filters.price_min_eur is not None or filters.price_max_eur is not None
+        return [] if priced else listings[:7]
+
+    source = FakeSource(listings, matcher)
+    chat = await Conversation(make_graph(src=source)).start()
+    state = await chat.say("SUV between 10000 and 12000 euro")
+
+    assert chat.nodes_run()[-1] == "no_results"
+    assert state["filters"]["price_min_eur"] == 10_000
+    assert "Without “€10,000 – €13,200”: 7 matches" in message_text(last_message(state))
+
+
 async def test_off_topic_message_does_not_search(conversation, source):
     chat = await conversation()
     state = await chat.say("what's the weather like tomorrow")

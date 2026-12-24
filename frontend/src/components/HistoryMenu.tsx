@@ -34,7 +34,9 @@ export function HistoryMenu({ currentId, onOpen }: Props) {
   const started = sessions.data?.filter((session) => session.title) ?? [];
 
   return (
-    <div ref={container} className="relative">
+    // On a phone the button is not at the edge of the screen and the menu is almost as
+    // wide as the screen, so there the menu hangs from the header, not from the button.
+    <div ref={container} className="sm:relative">
       <button
         type="button"
         aria-expanded={open}
@@ -48,7 +50,7 @@ export function HistoryMenu({ currentId, onOpen }: Props) {
       </button>
 
       {open && (
-        <div className="absolute right-0 z-30 mt-2 w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-line bg-surface shadow-lg">
+        <div className="absolute right-4 z-30 mt-2 w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-line bg-surface shadow-lg sm:right-0">
           <p className="border-b border-line px-4 py-2.5 text-xs font-semibold uppercase tracking-wide text-muted">
             Recent conversations
           </p>

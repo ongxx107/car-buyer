@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Any, Literal
 
 from langchain_core.messages import AnyMessage, HumanMessage
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.agent.nodes import message_text
 from app.listings.filters import FilterChip, SearchFilters, describe
@@ -43,6 +43,10 @@ class SessionSummary(BaseModel):
 
 
 class NewMessage(BaseModel):
+    # Whitespace around a message is not part of it, so a message of nothing else is
+    # empty. The limits apply to what is left.
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     text: str = Field(min_length=1, max_length=2_000)
 
 

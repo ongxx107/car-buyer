@@ -100,6 +100,7 @@ async def test_ended_conversation_rejects_further_messages(api):
         (f"/api/sessions/{uuid.uuid4()}/messages", {"text": "hi"}, 404),
         ("/api/sessions/not-a-uuid/messages", {"text": "hi"}, 422),
         ("/api/sessions/{id}/messages", {"text": ""}, 422),
+        ("/api/sessions/{id}/messages", {"text": " \n\t "}, 422),
         ("/api/sessions/{id}/messages", {"text": "x" * 2001}, 422),
     ],
 )
@@ -108,6 +109,36 @@ async def test_bad_requests_are_rejected_before_any_stream_starts(api, path, pay
     session_id = (await client.post("/api/sessions")).json()["id"]
     response = await client.post(path.replace("{id}", session_id), json=payload)
     assert response.status_code == status
+
+
+async def test_a_blank_message_leaves_no_trace_in_the_conversation(api):
+    client, service = api
+    session_id = (await client.post("/api/sessions")).json()["id"]
+
+    response = await client.post(f"/api/sessions/{session_id}/messages", json={"text": "   "})
+
+    assert response.status_code == 422
+    # A title is set once, so a blank one would stay in the history for good.
+    assert service._sessions.rows[session_id]["title"] is None
+    snapshot = (await client.get(f"/api/sessions/{session_id}")).json()
+    assert [m["role"] for m in snapshot["messages"]] == ["assistant"]
+
+
+async def test_whitespace_around_a_message_is_not_part_of_it(api):
+    client, service = api
+    session_id = (await client.post("/api/sessions")).json()["id"]
+
+    events = await send(client, session_id, " \n automatic SUV under 30k\t ")
+
+    name, message = events[0]
+    assert (name, message["role"]) == ("message", "user")
+    assert message["text"] == "automatic SUV under 30k"
+    assert service._sessions.rows[session_id]["title"] == "automatic SUV under 30k"
+    # The limit counts what is left: 2,000 characters plus padding is still a message.
+    padded = await client.post(
+        f"/api/sessions/{session_id}/messages", json={"text": "  " + "x" * 2000 + "  "}
+    )
+    assert padded.status_code == 200
 
 
 async def test_unknown_session_and_listing_are_404(api, listings):

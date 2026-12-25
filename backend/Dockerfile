@@ -23,7 +23,9 @@ FROM base AS prod
 COPY pyproject.toml uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-dev
 COPY app ./app
-RUN useradd --system --uid 10001 --no-create-home app
+# A fixed, high UID that no account on a host has. Not `--system`: that range ends at
+# 999, and useradd warns about a UID outside it.
+RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin app
 USER app
 EXPOSE 8000
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

@@ -29,8 +29,10 @@ from app.listings.models import BODY_TYPES, FUEL_TYPES, Facets, Listing, eur, km
 
 _NUM = r"(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d+)?)"
 _THOUSAND = r"(k|tsd|thousand|grand)?"
+# What comes right after one of these is rejected: "no diesel", "petrol instead of electric".
 _NEGATION = re.compile(
-    r"\b(?:no|not|without|except|avoid|never|don'?t want|anything but)(?:\s+(?:a|an|any))?\s*$"
+    r"\b(?:no|not|without|except|avoid|never|don'?t want|anything but|instead of|rather than)"
+    r"(?:\s+(?:a|an|any|the))?\s*$"
 )
 
 _BODY_WORDS: dict[str, tuple[str, ...]] = {
@@ -315,14 +317,21 @@ def parse_preferences(text: str, facets: Facets, today: date) -> tuple[dict[str,
         hard["sort_by"] = "year_desc"
 
     # --- inventory vocabulary: brands, models, cities ------------------------
-    makes = [
-        make
-        for make in facets.makes
-        if scan.has_word(make.lower()) == (True, False)
-        and (make.lower() not in _AMBIGUOUS_MAKES or scan.is_capitalised(make.lower()))
-    ]
     aliases = {"vw": "Volkswagen", "mercedes": "Mercedes-Benz", "benz": "Mercedes-Benz"}
-    makes += [m for a, m in aliases.items() if scan.has_word(a)[0] and m not in makes]
+    brand_words = {make.lower(): make for make in facets.makes} | aliases
+    makes: list[str] = []
+    for word, make in brand_words.items():
+        found, rejected = scan.has_word(word)
+        if rejected:
+            # Blanked out, so that the rejection also reaches the model named after it:
+            # "a Superb instead of a VW Golf".
+            scan.remove_word(word)
+        elif (
+            found
+            and make not in makes
+            and (word not in _AMBIGUOUS_MAKES or scan.is_capitalised(word))
+        ):
+            makes.append(make)
     if makes:
         hard["makes"] = makes
 
@@ -342,12 +351,13 @@ def parse_preferences(text: str, facets: Facets, today: date) -> tuple[dict[str,
         if needs_brand and not makes:
             continue
         spelled = re.escape(name).replace(r"\-", "[- ]?")  # "c class" for "C-Class"
-        if scan.take(rf"(?<![\w-]){spelled}(?![\w-])"):
+        match = scan.take(rf"(?<![\w-]){spelled}(?![\w-])")
+        if match and not _NEGATION.search(scan.text[: match.start()]):
             found_models |= families[name]
     if found_models:
         hard["models"] = sorted(found_models)
 
-    cities = [city for city in facets.cities if scan.has_word(city.lower())[0]]
+    cities = [city for city in facets.cities if scan.has_word(city.lower()) == (True, False)]
     if cities:
         hard["cities"] = cities
 
@@ -396,6 +406,11 @@ def _matching(
     return found
 
 
+def _unwanted_features(text: str) -> list[str]:
+    """Equipment a message only rejects: "without the tow bar"."""
+    return _matching(_Scanner(text), _FEATURE_WORDS, negated=True)
+
+
 def merge_preferences(messages: list[str], facets: Facets, today: date) -> SearchFilters:
     """Combine every message: later statements override earlier ones, per field."""
     hard: dict[str, Any] = {}
@@ -409,6 +424,11 @@ def merge_preferences(messages: list[str], facets: Facets, today: date) -> Searc
             new, old = message_hard.get(field), hard.get(field)
             if new and old and (additive or field == "features"):
                 message_hard[field] = list(dict.fromkeys([*old, *new]))
+        # Because they add up, an equipment wish only goes away when the buyer rejects
+        # it: "without the tow bar", "navigation instead of leather seats".
+        if unwanted := _unwanted_features(message):
+            wishes = message_hard.get("features", hard.get("features", []))
+            message_hard["features"] = [wish for wish in wishes if wish not in unwanted]
         hard.update(message_hard)
         # A new bound that contradicts the older end of its range replaces that end:
         # "between 20k and 30k", then "under 15k" means up to 15k, not 15k to 20k.
@@ -518,7 +538,7 @@ class OfflineBrain:
         merged = merge_preferences(ctx.user_messages, facets, today)
         needs = needs_from_filters(merged)
 
-        if not latest_hard and not latest_soft:
+        if not latest_hard and not latest_soft and not _unwanted_features(latest):
             if _GREETING.match(low) or _CAR_TOPIC.search(low) or "?" in low:
                 return TurnDecision(
                     action="ask_user",

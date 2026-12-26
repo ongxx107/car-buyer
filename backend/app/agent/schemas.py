@@ -128,7 +128,8 @@ class TurnContext:
     transcript: list[Turn]
     """Recent turns, oldest first. The buyer's latest message is last."""
     user_messages: list[str]
-    """Everything the buyer has said in this conversation."""
+    """What the buyer has said about the car they want, the latest message last.
+    Earlier requests for a report on a listing are not among them."""
     needs: list[str]
     shown: list[Listing] = field(default_factory=list)
     """Listings currently on screen, in display order (number = index + 1)."""

@@ -213,6 +213,46 @@ def test_too_widens_a_choice_and_equipment_adds_up(facets):
     ]
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("petrol instead of electric", {"fuel_types": ["petrol"]}),
+        (
+            "diesel instead of hybrid, and under 50,000 km",
+            {"fuel_types": ["diesel"], "mileage_max_km": 50_000},
+        ),
+        ("rather than a diesel, a petrol", {"fuel_types": ["petrol"]}),
+        ("an estate instead of an SUV", {"body_types": ["estate"]}),
+        ("manual instead of automatic", {"transmission": "manual"}),
+        ("a Skoda instead of a VW", {"makes": ["Skoda"]}),
+        ("a Superb instead of a VW Golf", {"models": ["Superb Combi"]}),
+        ("in Munich rather than Berlin", {"cities": ["Munich"]}),
+        ("navigation instead of the tow bar", {"features": ["navigation"]}),
+    ],
+)
+def test_what_the_buyer_wants_something_else_instead_of_is_not_asked_for(facets, text, expected):
+    hard, _ = parse_preferences(text, facets, TODAY)
+    assert hard == expected
+
+
+def test_instead_of_replaces_what_was_asked_for_before(facets):
+    assert _merged(facets, "electric SUV under 30k", "petrol instead of electric") == {
+        "body_types": ["suv"],
+        "fuel_types": ["petrol"],
+        "price_max_eur": 30_000,
+    }
+
+
+def test_rejected_equipment_comes_off_the_wish_list(facets):
+    wishes = "with a tow bar and heated seats"
+    assert _merged(facets, wishes, "navigation instead of the tow bar")["features"] == [
+        "heated_seats",
+        "navigation",
+    ]
+    assert _merged(facets, wishes, "without the tow bar")["features"] == ["heated_seats"]
+    assert "features" not in _merged(facets, "with a tow bar", "no tow bar after all")
+
+
 def test_newer_than_a_year_excludes_that_year(facets):
     assert _merged(facets, "newer than 2020")["year_min"] == 2021
     assert _merged(facets, "from 2020")["year_min"] == 2020
@@ -266,6 +306,12 @@ async def test_decide_asks_for_a_budget_when_one_vague_preference_is_all_it_has(
 
     decision = await _decide(facets, ["something with a diesel engine", "an estate"])
     assert decision.action == "search"
+
+
+async def test_decide_searches_again_when_the_buyer_takes_equipment_back(facets):
+    decision = await _decide(facets, ["SUV under 30k with a tow bar", "without the tow bar"])
+    assert decision.action == "search"
+    assert decision.needs == ["Body type: SUV", "Budget: up to €30,000"]
 
 
 @pytest.mark.parametrize(

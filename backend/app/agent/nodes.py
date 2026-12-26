@@ -108,7 +108,22 @@ def transcript_of(messages: list[AnyMessage]) -> list[Turn]:
 
 
 def user_messages_of(messages: list[AnyMessage]) -> list[str]:
-    return [message_text(m) for m in messages if isinstance(m, HumanMessage)]
+    """What the buyer has said about the car they want, oldest first.
+
+    A message that was answered with a report asked about one listing on screen. It is
+    left out, so that "tell me more about the Kona" does not later read as a wish for
+    a Kona. The latest message has no answer yet and is always included.
+    """
+    said: list[str] = []
+    unanswered = False
+    for message in messages:
+        if isinstance(message, HumanMessage):
+            said.append(message_text(message))
+            unanswered = True
+        elif unanswered and message.additional_kwargs.get("kind") == "report":
+            said.pop()
+            unanswered = False
+    return said
 
 
 def shown_listings(state: AgentState) -> list[Listing]:

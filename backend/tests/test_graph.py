@@ -1,8 +1,9 @@
 """The workflow end to end, driven exactly as the API drives it."""
 
+from langchain_core.messages import HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
-from app.agent.nodes import message_text
+from app.agent.nodes import ai_message, message_text, user_messages_of
 from app.agent.offline import OfflineBrain
 from app.agent.schemas import (
     FilterExtraction,
@@ -76,6 +77,38 @@ async def test_refining_the_search_keeps_earlier_needs(conversation, source):
     assert state["filters"]["body_types"] == ["suv"]
     assert state["filters"]["fuel_types"] == ["electric"]
     assert len(source.searches) == 2
+
+
+def test_a_message_answered_with_a_report_is_not_part_of_what_the_buyer_wants():
+    messages = [
+        ai_message("Hi!"),
+        HumanMessage("SUV under 30k"),
+        ai_message("Searching the inventory with those criteria."),
+        ai_message("5 listings match.", kind="listings"),
+        HumanMessage("tell me more about the Kona"),
+        ai_message("Taking a closer look at number 4."),
+        ai_message("2025 Hyundai Kona", kind="report"),
+        HumanMessage("under 50,000 km"),
+    ]
+
+    assert user_messages_of(messages) == ["SUV under 30k", "under 50,000 km"]
+    # Until it is answered, the latest message is kept whatever it asks for.
+    assert user_messages_of(messages[:5]) == ["SUV under 30k", "tell me more about the Kona"]
+
+
+async def test_asking_about_a_listing_by_name_does_not_narrow_the_next_search(conversation):
+    chat = await conversation()
+    state = await chat.say("automatic SUV under 30k")
+    car = state["shown"][0]["listing"]
+
+    state = await chat.say(f"tell me more about number 1, the {car['make']} {car['model']}")
+    assert kind(last_message(state)) == "report"
+
+    state = await chat.say("under 60,000 km please")
+    wanted = state["requested_filters"]
+    assert wanted["makes"] == [] and wanted["models"] == []
+    assert wanted["body_types"] == ["suv"]
+    assert wanted["mileage_max_km"] == 60_000
 
 
 async def test_relaxes_one_constraint_at_a_time_until_something_matches(make_graph, listings):

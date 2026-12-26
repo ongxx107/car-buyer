@@ -247,8 +247,16 @@ def test_a_number_of_seats_the_buyer_does_not_want_is_no_requirement(facets, lat
         ("forget the 7 seats, 5 seats will do", 5),
         # Not enough means more.
         ("5 seats are not enough", 6),
-        ("a 5-seater is too small for us", 6),
+        ("5 seats would not be enough for us", 6),
         ("5 seats are not enough, we need 7 seats", 7),
+        # What a car shown has or lacks is not a number the buyer does not want.
+        ("number 2 doesn't have 7 seats", 7),
+        ("that one has no 7 seats", 7),
+        ("the 7 seats are too small for adults", 7),
+        # Asking to keep the seats is not taking them back.
+        ("don't forget the 7 seats", 7),
+        ("please don't drop the 7 seats", 7),
+        ("do not remove the 7 seats requirement", 7),
     ],
 )
 def test_a_number_of_seats_next_to_a_no_is_read_for_what_it_says(facets, message, seats):
@@ -311,8 +319,15 @@ def test_taking_the_seats_back_lasts_until_the_buyer_speaks_of_them_again(
         "can you check that just for me?",
         "that is just for me to know",
         "the heated seats are just for me",
+        "the report is just for me",
+        "this is only for me, right?",
+        "the discount is only for me",
         # Driving alone most of the time still leaves the others to carry.
         "I will mostly drive alone",
+        # Asking to keep the seats.
+        "don't forget the seats",
+        "please don't drop the seats",
+        "we should never forget the seats",
         # Equipment and the brand.
         "no leather seats",
         "heated seats would be nice",
@@ -323,6 +338,21 @@ def test_taking_the_seats_back_lasts_until_the_buyer_speaks_of_them_again(
 def test_other_talk_about_seats_leaves_the_head_count_alone(facets, later):
     assert merge_preferences(["a family of six", later], facets, TODAY).seats_min == 6
     assert settle_seats(None, ["a family of six", later], facets, TODAY) == 6
+
+
+@pytest.mark.parametrize(
+    ("kept", "taken_back"),
+    [
+        ("don't forget the budget", "forget the budget"),
+        ("do not drop the budget", "drop the budget"),
+        ("let's not forget the budget", "forget about the budget"),
+        ("dont ignore the budget", "ignore the budget"),
+    ],
+)
+def test_asking_to_keep_a_constraint_does_not_take_it_back(facets, kept, taken_back):
+    first = "a diesel under 30k"
+    assert merge_preferences([first, kept], facets, TODAY).price_max_eur == 30_000
+    assert merge_preferences([first, taken_back], facets, TODAY).price_max_eur is None
 
 
 def test_a_head_count_keeps_the_family_body_types(facets):

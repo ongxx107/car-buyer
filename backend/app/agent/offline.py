@@ -94,8 +94,10 @@ _FIELD_NOUNS: dict[str, tuple[str, ...]] = {
     "power|horsepower": ("power_min_kw",),
     rf"seat count|number of seats|{_OTHER_SEATS}seats": ("seats_min",),
 }
+# "Don't forget the budget" keeps it.
+_KEPT = r"(?<!n['’]t\s)(?<!nt\s)(?<!not\s)(?<!never\s)"
 _DROP_TEMPLATES = (
-    r"\b(?:forget|drop|remove|ignore|skip|scrap|never mind|nevermind)\s+(?:about\s+)?"
+    _KEPT + r"\b(?:forget|drop|remove|ignore|skip|scrap|never mind|nevermind)\s+(?:about\s+)?"
     r"(?:the\s+|my\s+|that\s+)?(?:min(?:imum)?\s+|max(?:imum)?\s+)?(?:{noun})\b(?!\s+to\b)",
     r"\bany\s+(?:{noun})\b",
     r"\bno\s+(?:{noun})\s+(?:limit|restriction|requirement|preference)\b",
@@ -137,27 +139,31 @@ _FEWER_SEATS = re.compile(
 )
 # "The car is just for me" ends a head count the same way: how many seats one person
 # wants is for the whole conversation to tell. "Just me and my wife" is more than one
-# person, and "maybe it's just me, but" is not about the car.
+# person, "maybe it's just me, but" is not about the car, and neither is "the report is
+# just for me".
 _ONLY = r"(?:just|only|solely)"
 _ME = r"(?:me|myself|one\s+person)\b(?!\s*&|\s+(?:and|plus|with|or|to)\b)"
+_CAR = r"\b(?:car|vehicle|one|it)"
 _JUST_FOR_ME = re.compile(
     rf"\b(?:car|vehicle)\s+{_ONLY}\s+for\s+{_ME}"
-    rf"|\b(?:is|was|be|(?:it|that|this|car|one)['’]?s)\s+(?:(?:now|really|actually)\s+)?"
-    rf"(?:{_ONLY}\s+for\s+{_ME}|for\s+{_ME}\s+(?:alone|only)\b)"
-    rf"|\b{_ONLY}\s+be\s+for\s+{_ME}"
+    rf"|{_CAR}(?:['’]?s|['’]ll\s+be|\s+(?:is|was|(?:will|would|should)\s+be))\s+"
+    rf"(?:(?:now|really|actually)\s+)?(?:{_ONLY}\s+for\s+{_ME}|for\s+{_ME}\s+(?:alone|only)\b)"
+    rf"|{_CAR}(?:['’]ll|['’]d|\s+will|\s+would)\s+{_ONLY}\s+be\s+for\s+{_ME}"
     rf"|\b{_ONLY}\s+{_ME}\s+(?:now|from\s+now\s+on|these\s+days|any\s?more|alone|driving"
     r"|in\s+the\s+car)\b"
 )
 # A number of seats the buyer does not want: "we don't need 7 seats", "7 seats is too
 # many". Like "not that many seats" it says fewer will do, without saying how many.
 # "Forget the 7 seats" takes the seats back altogether, and "5 seats are not enough"
-# asks for more than five.
+# asks for more than five. "Number 2 doesn't have 7 seats" is about a car shown, and
+# "don't forget the 7 seats" keeps them.
 _SEAT_NUMBER = rf"\b{_COUNT}\s*[- ]?\s*(?:seats?|seater|people|persons|passengers)\b"
 _THE = r"(?:(?:a|an|the|all|any|that|those|these|my|our|full)\s+)*$"
+_TO_HAVE = r"to\s+(?:be|have|seat|carry|fit|get|buy|pay\s+for)\s+"
 _UNWANTED_BEFORE = re.compile(
-    rf"(?:\b{_NOT}{_WORD}?\s+(?:need|want|require|have)\w*\s+"
-    r"(?:to\s+(?:be|have|seat|carry|fit|get|buy|pay\s+for)\s+)?"
-    r"|\bno\s+need\s+for\s+|(?<!why\s)\b(?:no|not|aren['’]?t)\s+)"
+    rf"(?:\b{_NOT}{_WORD}?\s+(?:(?:need|want|require)\w*\s+(?:{_TO_HAVE})?|have\s+{_TO_HAVE})"
+    r"|\bno\s+need\s+for\s+"
+    r"|(?<!why\s)(?<!has\s)(?<!have\s)(?<!had\s)(?<!got\s)\b(?:no|not|aren['’]?t)\s+)"
     r"(?:(?:room|space|seating|seats|(?:(?:an?|the)\s+)?(?:car|van|vehicle|one)|something)"
     rf"\s+(?:for|with)\s+)?{_THE}"
 )
@@ -168,9 +174,11 @@ _UNWANTED_AFTER = re.compile(
     r"|too\s+(?:many|much|big|large)|unnecessary|overkill)\b"
 )
 _TOO_FEW_AFTER = re.compile(
-    rf"{_IS}(?:{_NOT}\s+(?:be\s+)?(?:quite\s+|really\s+)?enough|too\s+(?:few|little|small))\b"
+    rf"{_IS}(?:{_NOT}\s+(?:be\s+)?(?:quite\s+|really\s+)?enough|too\s+(?:few|little))\b"
 )
-_TAKEN_BACK_BEFORE = re.compile(rf"\b(?:forget|drop|skip|scrap|remove|ditch)\s+(?:about\s+)?{_THE}")
+_TAKEN_BACK_BEFORE = re.compile(
+    rf"{_KEPT}\b(?:forget|drop|skip|scrap|remove|ditch)\s+(?:about\s+)?{_THE}"
+)
 _ORDINALS = {"first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5, "1st": 1, "2nd": 2}
 _ORDINALS |= {"3rd": 3, "4th": 4, "5th": 5}
 
@@ -276,7 +284,9 @@ def parse_preferences(text: str, facets: Facets, today: date) -> tuple[dict[str,
     unwanted_seats = seats_taken_back = False
     too_few: int | None = None
     while m := scan.take(_SEAT_NUMBER):
-        before, after = scan.text[: m.start()], scan.text[m.end() :]
+        # The words next to the number decide, so a long message stays quick to read.
+        before = scan.text[max(0, m.start() - 80) : m.start()]
+        after = scan.text[m.end() : m.end() + 40]
         if _TAKEN_BACK_BEFORE.search(before):
             seats_taken_back = True
         elif _UNWANTED_BEFORE.search(before) or _UNWANTED_AFTER.match(after):

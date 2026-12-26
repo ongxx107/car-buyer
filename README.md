@@ -247,7 +247,7 @@ The ports are set in `.env` (`WEB_PORT`, `API_PORT`, `DB_PORT`).
 Checks:
 
 ```bash
-# backend: 261 tests, including ones against a real PostgreSQL database
+# backend: 290 tests, including ones against a real PostgreSQL database
 docker compose -f docker-compose.yml -f docker-compose.dev.yml \
   run --rm backend sh -c "ruff check . && ruff format --check . && pytest"
 

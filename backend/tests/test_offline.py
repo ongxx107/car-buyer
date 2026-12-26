@@ -157,6 +157,8 @@ def test_settle_seats_lets_a_head_count_stand_in_for_the_model(facets, messages,
         "any number of seats is fine",
         "no seat requirement",
         "we no longer need the seats",
+        "forget the 7 seats",
+        "drop the 7 seats requirement",
     ],
 )
 def test_seats_that_do_not_matter_stay_out_whatever_the_model_asks_for(facets, later):
@@ -197,6 +199,61 @@ def test_fewer_seats_are_for_the_model_to_work_out(facets, later):
     # The rules cannot work it out, so they drop the seats.
     assert merge_preferences(["a family of six", later], facets, TODAY).seats_min is None
     assert merge_preferences(["at least 7 seats", later], facets, TODAY).seats_min is None
+
+
+@pytest.mark.parametrize(
+    "later",
+    [
+        "we don't need 7 seats",
+        "we don't need a seven-seater",
+        "we do not need all 7 seats",
+        "we no longer need 7 seats",
+        "no need for 7 seats",
+        "we don't need a car with 7 seats",
+        "we don't need room for 7 people",
+        "it doesn't have to be a 7-seater",
+        "not a 7-seater please",
+        "7 seats is too many",
+        "a 7-seater is too big for us",
+        "7 seats are not necessary",
+        "the 7 seats are not a priority",
+    ],
+)
+def test_a_number_of_seats_the_buyer_does_not_want_is_no_requirement(facets, later):
+    # The rules used to read the number and miss the "no": "7+ seats".
+    assert merge_preferences([later], facets, TODAY).seats_min is None
+    assert merge_preferences(["a family of six", later], facets, TODAY).seats_min is None
+    assert merge_preferences(["at least 7 seats", later], facets, TODAY).seats_min is None
+    # Fewer than seven, and how many is for the model to work out.
+    assert settle_seats(5, ["a family of six", later], facets, TODAY) == 5
+    assert settle_seats(None, ["a family of six", later], facets, TODAY) is None
+
+
+@pytest.mark.parametrize(
+    ("message", "seats"),
+    [
+        # A "no" that belongs to something else leaves the number alone.
+        ("we need 7 seats", 7),
+        ("a 7-seater, not a van", 7),
+        ("7 seats and not too expensive", 7),
+        ("no diesel, 7 seats", 7),
+        ("we don't want an SUV, we need 7 seats", 7),
+        ("we don't need a tow bar but 7 seats", 7),
+        ("why not a 7-seater?", 7),
+        ("no fewer than 7 seats", 7),
+        # The number the buyer wants counts, wherever the unwanted one stands.
+        ("we don't need 7 seats, 5 seats are enough", 5),
+        ("not 5 seats but 7 seats", 7),
+        ("forget the 7 seats, 5 seats will do", 5),
+        # Not enough means more.
+        ("5 seats are not enough", 6),
+        ("a 5-seater is too small for us", 6),
+        ("5 seats are not enough, we need 7 seats", 7),
+    ],
+)
+def test_a_number_of_seats_next_to_a_no_is_read_for_what_it_says(facets, message, seats):
+    assert merge_preferences([message], facets, TODAY).seats_min == seats
+    assert merge_preferences(["a family of four", message], facets, TODAY).seats_min == seats
 
 
 @pytest.mark.parametrize(

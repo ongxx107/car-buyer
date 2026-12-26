@@ -148,6 +148,29 @@ _JUST_FOR_ME = re.compile(
     rf"|\b{_ONLY}\s+{_ME}\s+(?:now|from\s+now\s+on|these\s+days|any\s?more|alone|driving"
     r"|in\s+the\s+car)\b"
 )
+# A number of seats the buyer does not want: "we don't need 7 seats", "7 seats is too
+# many". Like "not that many seats" it says fewer will do, without saying how many.
+# "Forget the 7 seats" takes the seats back altogether, and "5 seats are not enough"
+# asks for more than five.
+_SEAT_NUMBER = rf"\b{_COUNT}\s*[- ]?\s*(?:seats?|seater|people|persons|passengers)\b"
+_THE = r"(?:(?:a|an|the|all|any|that|those|these|my|our|full)\s+)*$"
+_UNWANTED_BEFORE = re.compile(
+    rf"(?:\b{_NOT}{_WORD}?\s+(?:need|want|require|have)\w*\s+"
+    r"(?:to\s+(?:be|have|seat|carry|fit|get|buy|pay\s+for)\s+)?"
+    r"|\bno\s+need\s+for\s+|(?<!why\s)\b(?:no|not|aren['’]?t)\s+)"
+    r"(?:(?:room|space|seating|seats|(?:(?:an?|the)\s+)?(?:car|van|vehicle|one)|something)"
+    rf"\s+(?:for|with)\s+)?{_THE}"
+)
+_IS = r"\s*(?:(?:is|are|was|were|will|would|might|may|seems?|sounds?)\s+)?(?:be\s+)?"
+_UNWANTED_AFTER = re.compile(
+    rf"{_IS}(?:{_NOT}\s+(?:be\s+)?(?:really\s+)?"
+    r"(?:needed|necessary|required|essential|a\s+must|important|a\s+priority)"
+    r"|too\s+(?:many|much|big|large)|unnecessary|overkill)\b"
+)
+_TOO_FEW_AFTER = re.compile(
+    rf"{_IS}(?:{_NOT}\s+(?:be\s+)?(?:quite\s+|really\s+)?enough|too\s+(?:few|little|small))\b"
+)
+_TAKEN_BACK_BEFORE = re.compile(rf"\b(?:forget|drop|skip|scrap|remove|ditch)\s+(?:about\s+)?{_THE}")
 _ORDINALS = {"first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5, "1st": 1, "2nd": 2}
 _ORDINALS |= {"3rd": 3, "4th": 4, "5th": 5}
 
@@ -248,8 +271,22 @@ def parse_preferences(text: str, facets: Facets, today: date) -> tuple[dict[str,
         value = _number(m[1], None)
         hard["power_min_kw"] = value if m[2] == "kw" else round(value * 0.7355)
 
-    if m := scan.take(rf"\b{_COUNT}\s*[- ]?\s*(?:seats?|seater|people|persons|passengers)\b"):
-        hard["seats_min"] = _count(m[1])
+    # Every number of seats is read: "we don't need 7 seats, 5 seats are enough" asks
+    # for five, and a number the buyer does not want is no requirement.
+    unwanted_seats = seats_taken_back = False
+    too_few: int | None = None
+    while m := scan.take(_SEAT_NUMBER):
+        before, after = scan.text[: m.start()], scan.text[m.end() :]
+        if _TAKEN_BACK_BEFORE.search(before):
+            seats_taken_back = True
+        elif _UNWANTED_BEFORE.search(before) or _UNWANTED_AFTER.match(after):
+            unwanted_seats = True
+        elif _TOO_FEW_AFTER.match(after):
+            too_few = _count(m[1])
+        elif "seats_min" not in hard:
+            hard["seats_min"] = _count(m[1])
+    if too_few is not None:
+        hard.setdefault("seats_min", too_few + 1)
     # A head count asks for as many seats unless the buyer states a number of seats
     # themselves. Only the number is taken, so that "family" stays a usage hint.
     for pattern in _HEAD_COUNT:
@@ -349,8 +386,10 @@ def parse_preferences(text: str, facets: Facets, today: date) -> tuple[dict[str,
     if features:
         hard["features"] = features
     # Read here, before "no seat requirement" is taken for a rejection of the brand.
-    seats_do_not_matter = bool(_SEATS_DO_NOT_MATTER.search(scan.text))
-    fewer_seats = bool(_FEWER_SEATS.search(scan.text) or _JUST_FOR_ME.search(scan.text))
+    seats_do_not_matter = seats_taken_back or bool(_SEATS_DO_NOT_MATTER.search(scan.text))
+    fewer_seats = unwanted_seats or bool(
+        _FEWER_SEATS.search(scan.text) or _JUST_FOR_ME.search(scan.text)
+    )
 
     if re.search(r"\b(?:from a dealer|dealer only|dealers only|dealership)\b", scan.text):
         hard["seller_type"] = "dealer"

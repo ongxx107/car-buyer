@@ -111,16 +111,20 @@ async def test_asking_about_a_listing_by_name_does_not_narrow_the_next_search(co
     assert wanted["mileage_max_km"] == 60_000
 
 
+def brain_asking_for_seats(seats: int | None) -> ScriptedBrain:
+    """A model that searches on every message and always asks for this many seats."""
+    search = TurnDecision(action="search", needs=["Family"], listing_number=None, reply="")
+    return ScriptedBrain(
+        decisions=[search, search, search],
+        filters=FilterExtraction.from_filters(SearchFilters(seats_min=seats)),
+        ranking=lambda ctx: Ranking(
+            summary="One.", picks=[RankedPick(listing_id=ctx.candidates[0].id, reason="Fits.")]
+        ),
+    )
+
+
 async def test_a_head_count_sets_the_seats_whether_or_not_the_model_does(make_graph):
-    def brain(seats: int | None) -> ScriptedBrain:
-        search = TurnDecision(action="search", needs=["Family"], listing_number=None, reply="")
-        return ScriptedBrain(
-            decisions=[search, search],
-            filters=FilterExtraction.from_filters(SearchFilters(seats_min=seats)),
-            ranking=lambda ctx: Ranking(
-                summary="One.", picks=[RankedPick(listing_id=ctx.candidates[0].id, reason="Fits.")]
-            ),
-        )
+    brain = brain_asking_for_seats
 
     chat = await Conversation(make_graph(brain=brain(None))).start()
     state = await chat.say("an estate for our family of four")
@@ -132,6 +136,21 @@ async def test_a_head_count_sets_the_seats_whether_or_not_the_model_does(make_gr
     # A number of seats the model does set is the one that counts.
     chat = await Conversation(make_graph(brain=brain(5))).start()
     state = await chat.say("an estate for our family of four")
+    assert state["requested_filters"]["seats_min"] == 5
+
+
+async def test_once_the_buyer_speaks_of_seats_again_the_model_decides(make_graph):
+    brain = brain_asking_for_seats(None)
+    chat = await Conversation(make_graph(brain=brain)).start()
+    state = await chat.say("an estate for our family of four")
+    assert state["requested_filters"]["seats_min"] == 4
+
+    state = await chat.say("we don't need that many seats")
+    assert state["requested_filters"]["seats_min"] is None
+
+    # The head count stays out of it in later turns, whatever the model then asks for.
+    brain.filters = FilterExtraction.from_filters(SearchFilters(seats_min=5))
+    state = await chat.say("under 30k please")
     assert state["requested_filters"]["seats_min"] == 5
 
 

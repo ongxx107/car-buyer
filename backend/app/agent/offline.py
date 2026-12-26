@@ -109,6 +109,10 @@ _NUMBER_WORDS |= {"nine": 9}
 _COUNT = rf"(\d|{'|'.join(_NUMBER_WORDS)})"
 # How many people the car has to carry: "a family of four", "the five of us".
 _HEAD_COUNT = (rf"\b(?:family|household)\s+of\s+{_COUNT}\b", rf"\b{_COUNT}\s+of\s+us\b")
+# The singular alone would also be the brand: "what about a Seat Leon".
+_SEAT_TALK = re.compile(
+    r"\b(?:seats|seaters?|seating|seat\s+(?:count|requirement|limit|minimum))\b"
+)
 _ORDINALS = {"first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5, "1st": 1, "2nd": 2}
 _ORDINALS |= {"3rd": 3, "4th": 4, "5th": 5}
 
@@ -393,14 +397,26 @@ def people_to_carry(messages: list[str], facets: Facets, today: date) -> int | N
     """How many people the buyer said the car has to carry ("a family of four").
 
     None once they have stated a number of seats themselves or taken the seats back.
+    None, too, once a later message speaks of seats in a way the rules cannot place
+    ("we don't need that many seats"): what the buyer then wants is for the brain to say.
     """
     people = None
     for message in messages:
         hard, soft = parse_preferences(message, facets, today)
         if "seats_min" in hard:
             return None
-        people = soft.get("seats_min", people)
+        if "seats_min" in soft:
+            people = soft["seats_min"]
+        elif _speaks_of_seats(message):
+            people = None
     return people
+
+
+def _speaks_of_seats(text: str) -> bool:
+    """Whether a message is about the seats themselves, not about seat equipment."""
+    scan = _Scanner(text)
+    _matching(scan, _FEATURE_WORDS, remove=True)
+    return bool(_SEAT_TALK.search(scan.text))
 
 
 def _dropped_fields(text: str) -> list[str]:

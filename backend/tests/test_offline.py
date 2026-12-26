@@ -6,7 +6,7 @@ from app.agent.offline import (
     merge_preferences,
     needs_from_filters,
     parse_preferences,
-    people_to_carry,
+    settle_seats,
 )
 from app.agent.schemas import TurnContext
 from tests.conftest import TODAY
@@ -124,38 +124,85 @@ def test_giving_up_equipment_with_seats_in_its_name_keeps_the_seat_count(facets)
 
 
 @pytest.mark.parametrize(
-    ("messages", "people"),
+    ("messages", "asked", "seats"),
     [
-        (["an estate for our family of four"], 4),
-        (["an SUV under 30k", "it is for the five of us"], 5),
-        (["a family car"], None),
-        (["a family of five", "we need 7 seats"], None),
-        (["we need 7 seats", "we are a family of five"], None),
-        (["a family of four", "the seats don't matter"], None),
+        # A head count stands in when the model leaves the seats out.
+        (["an estate for our family of four"], None, 4),
+        (["an SUV under 30k", "it is for the five of us"], None, 5),
+        (["an estate for our family of four"], 5, 5),
+        # Without one, and after a number the buyer stated, the model's answer stands.
+        (["a family car"], None, None),
+        (["an SUV under 30k"], 4, 4),
+        (["a family of five", "we need 7 seats"], None, None),
+        (["we need 7 seats", "we are a family of five"], None, None),
+        (["we need 7 seats", "we are a family of five"], 7, 7),
     ],
 )
-def test_people_to_carry_is_the_head_count_until_the_buyer_names_the_seats(
-    facets, messages, people
-):
-    assert people_to_carry(messages, facets, TODAY) == people
+def test_settle_seats_lets_a_head_count_stand_in_for_the_model(facets, messages, asked, seats):
+    assert settle_seats(asked, messages, facets, TODAY) == seats
 
 
 @pytest.mark.parametrize(
     "later",
     [
-        "we don't need that many seats",
-        "we do not need so many seats",
+        "the seats are not a priority",
         "seats are not a priority",
-        "the seats aren't a priority for us",
+        "the seats aren't that important to us",
+        "seats really don't matter",
+        "the seats don't matter",
+        "the number of seats doesn't matter",
+        "seats are unimportant",
+        "forget the seats",
+        "I don't care about the seats",
+        "any number of seats is fine",
         "no seat requirement",
-        "fewer seats would do",
-        "not that many seats, please",
+        "we no longer need the seats",
     ],
 )
-def test_a_no_close_to_the_seats_takes_them_back(facets, later):
+def test_seats_that_do_not_matter_stay_out_whatever_the_model_asks_for(facets, later):
+    assert settle_seats(6, ["a family of six", later], facets, TODAY) is None
+    assert settle_seats(None, ["a family of six", later], facets, TODAY) is None
     assert merge_preferences(["a family of six", later], facets, TODAY).seats_min is None
     assert merge_preferences(["at least 7 seats", later], facets, TODAY).seats_min is None
-    assert people_to_carry(["a family of six", later], facets, TODAY) is None
+
+
+@pytest.mark.parametrize(
+    "later",
+    [
+        # Fewer than what? Than the head count, or than the seven-seater just shown.
+        "we don't need that many seats",
+        "we do not need so many seats",
+        "it doesn't need that many seats",
+        "we don't need the extra seats",
+        "not that many seats, please",
+        "too many seats, a normal car is fine",
+        "fewer seats would do",
+    ],
+)
+def test_fewer_seats_are_for_the_model_to_work_out(facets, later):
+    assert settle_seats(5, ["a family of six", later], facets, TODAY) == 5
+    assert settle_seats(None, ["a family of six", later], facets, TODAY) is None
+    # The rules cannot work it out, so they drop the seats.
+    assert merge_preferences(["a family of six", later], facets, TODAY).seats_min is None
+    assert merge_preferences(["at least 7 seats", later], facets, TODAY).seats_min is None
+
+
+@pytest.mark.parametrize(
+    ("messages", "asked", "seats", "rules"),
+    [
+        # What the buyer says about seats after taking them back counts again.
+        (["a family of six", "forget the seats", "we are a family of six after all"], None, 6, 6),
+        (["at least 7 seats", "forget the seats", "we are a family of five"], None, 5, 5),
+        (["a family of six", "forget the seats", "at least 5 seats"], 5, 5, 5),
+        # Until then they stay out, in every later turn.
+        (["a family of six", "forget the seats", "under 30k please"], 6, None, None),
+    ],
+)
+def test_taking_the_seats_back_lasts_until_the_buyer_speaks_of_them_again(
+    facets, messages, asked, seats, rules
+):
+    assert settle_seats(asked, messages, facets, TODAY) == seats
+    assert merge_preferences(messages, facets, TODAY).seats_min == rules
 
 
 @pytest.mark.parametrize(
@@ -170,7 +217,14 @@ def test_a_no_close_to_the_seats_takes_them_back(facets, later):
         # Questions.
         "how many seats does number 2 have?",
         "does the Touran have enough seats for us?",
+        "doesn't it have enough seats?",
         "is the third row of seats removable?",
+        # A "no" about the seats themselves, or about other seats.
+        "the car should not have cloth seats",
+        "we don't want cloth seats",
+        "the seats should not be worn",
+        "child seats are not needed anymore",
+        "the rear seats are not important",
         # A "no" that belongs to something else.
         "no diesel please, and room for two child seats",
         "no more than 90,000 km with comfortable seats",
@@ -184,7 +238,7 @@ def test_a_no_close_to_the_seats_takes_them_back(facets, later):
 )
 def test_other_talk_about_seats_leaves_the_head_count_alone(facets, later):
     assert merge_preferences(["a family of six", later], facets, TODAY).seats_min == 6
-    assert people_to_carry(["a family of six", later], facets, TODAY) == 6
+    assert settle_seats(None, ["a family of six", later], facets, TODAY) == 6
 
 
 def test_a_head_count_keeps_the_family_body_types(facets):

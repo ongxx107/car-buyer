@@ -18,7 +18,7 @@ from langgraph.types import interrupt
 from app.agent import render
 from app.agent.brain import Brain, BrainError
 from app.agent.facts import derive_facts
-from app.agent.offline import people_to_carry
+from app.agent.offline import settle_seats
 from app.agent.schemas import (
     Evidence,
     FilterContext,
@@ -218,12 +218,14 @@ def requested_filters(
 ) -> tuple[SearchFilters, list[str]]:
     """The search an extraction asks for, and notes on what had to be corrected.
 
-    Whether "a family of four" asks for four seats is settled here and not by the
-    brain: the language model reads it that way in some turns and not in others.
+    What the buyer said about seats in plain words is settled here and not by the
+    brain. The language model reads "a family of four" as four seats in some turns and
+    not in others, and has kept the seats in a search after agreeing to drop them.
     """
     wanted = extraction.model_dump()
-    if wanted["seats_min"] is None:
-        wanted["seats_min"] = people_to_carry(ctx.user_messages, ctx.facets, ctx.today)
+    wanted["seats_min"] = settle_seats(
+        wanted["seats_min"], ctx.user_messages, ctx.facets, ctx.today
+    )
     return normalize(SearchFilters.model_validate(wanted), ctx.facets)
 
 

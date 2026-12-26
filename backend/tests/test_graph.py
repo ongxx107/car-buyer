@@ -139,7 +139,7 @@ async def test_a_head_count_sets_the_seats_whether_or_not_the_model_does(make_gr
     assert state["requested_filters"]["seats_min"] == 5
 
 
-async def test_once_the_buyer_takes_the_seats_back_the_model_decides(make_graph):
+async def test_once_the_buyer_wants_fewer_seats_the_model_decides(make_graph):
     brain = brain_asking_for_seats(None)
     chat = await Conversation(make_graph(brain=brain)).start()
     state = await chat.say("an estate for our family of four")
@@ -154,6 +154,23 @@ async def test_once_the_buyer_takes_the_seats_back_the_model_decides(make_graph)
     # The head count stays out of it in later turns, whatever the model then asks for.
     brain.filters = FilterExtraction.from_filters(SearchFilters(seats_min=5))
     state = await chat.say("under 30k please")
+    assert state["requested_filters"]["seats_min"] == 5
+
+
+async def test_seats_the_buyer_took_back_stay_out_whatever_the_model_asks_for(make_graph):
+    # The model keeps asking for five seats, as Claude did after agreeing to drop them.
+    chat = await Conversation(make_graph(brain=brain_asking_for_seats(5))).start()
+    state = await chat.say("an estate for our family of five")
+    assert state["requested_filters"]["seats_min"] == 5
+
+    state = await chat.say("actually the seats are not a priority, I will mostly drive alone")
+    assert state["requested_filters"]["seats_min"] is None
+    assert state["filters"]["seats_min"] is None
+
+    state = await chat.say("under 30k please")
+    assert state["requested_filters"]["seats_min"] is None
+
+    state = await chat.say("on second thought, at least 5 seats")
     assert state["requested_filters"]["seats_min"] == 5
 
 

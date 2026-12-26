@@ -74,6 +74,9 @@ _BODY_SUFFIX = re.compile(
     re.IGNORECASE,
 )
 
+# Seats that are not about how many the car has: "two child seats", "the rear seats".
+_OTHER_SEATS = r"(?<!child )(?<!car )(?<!baby )(?<!booster )(?<!rear )(?<!back )(?<!front )"
+
 # What the buyer calls a constraint when taking it back ("forget the budget").
 _FIELD_NOUNS: dict[str, tuple[str, ...]] = {
     "budget|price limit|price cap|price": ("price_min_eur", "price_max_eur"),
@@ -89,7 +92,7 @@ _FIELD_NOUNS: dict[str, tuple[str, ...]] = {
     "equipment|extras|features": ("features",),
     "seller type|seller": ("seller_type",),
     "power|horsepower": ("power_min_kw",),
-    "seat count|number of seats|seats": ("seats_min",),
+    rf"seat count|number of seats|{_OTHER_SEATS}seats": ("seats_min",),
 }
 _DROP_TEMPLATES = (
     r"\b(?:forget|drop|remove|ignore|skip|scrap|never mind|nevermind)\s+(?:about\s+)?"
@@ -109,16 +112,28 @@ _NUMBER_WORDS |= {"nine": 9}
 _COUNT = rf"(\d|{'|'.join(_NUMBER_WORDS)})"
 # How many people the car has to carry: "a family of four", "the five of us".
 _HEAD_COUNT = (rf"\b(?:family|household)\s+of\s+{_COUNT}\b", rf"\b{_COUNT}\s+of\s+us\b")
-# A "no" close to the seats takes them back: "we don't need that many seats", "seats
-# are not a priority". Child seats, seats that fold flat and questions about seats
-# stay clear of it, and so does the singular, which is also a brand ("a Seat Leon").
-_NO = (
-    r"\b(?:no|not|never|without|fewer|less|(?:that|so|too)\s+many"
-    r"|(?:do|does|did|is|are|was|were|would|should|need|wo|ca)n['’]?t)\b"
+# Two ways of taking the seats back, beyond "forget the seats". "The seats are not a
+# priority" says they do not matter. "We don't need that many seats" says fewer will do,
+# and fewer than what only the whole conversation can tell. Child seats, the rear seats,
+# a "no" about what the seats are like and the brand ("a Seat Leon") are neither.
+_NOT = r"(?:no|not|never|(?:do|does|did|is|are|was|were|would|should|need|wo|ca)n['’]?t)"
+_WORD = r"(?:\s+(?!(?:and|but|with|plus)\b)[^\s,.;!?]+)"
+_SEATS = rf"{_OTHER_SEATS}(?:seats|seaters?|seating)"
+_NOT_NEEDING = rf"{_NOT}{_WORD}?\s+(?:need|want|require)\w*\s+"
+_SEATS_DO_NOT_MATTER = re.compile(
+    rf"\b(?:{_NOT_NEEDING}(?:(?:the|any)\s+)?{_SEATS}"
+    rf"|{_SEATS}{_WORD}{{0,2}}?\s+{_NOT}{_WORD}{{0,2}}?\s+"
+    r"(?:priority|important|needed|necessary|required|essential|must|matter)"
+    rf"|{_SEATS}{_WORD}{{0,2}}?\s+(?:unimportant|irrelevant|optional)"
+    r"|no\s+seat(?:s|ing)?\s+(?:count\s+)?(?:requirement|limit|minimum|restriction|preference)"
+    r")\b"
 )
-_SEATS = r"\b(?:seats|seaters?|seating|seat\s+(?:count|requirement|limit|minimum))\b"
-_NEAR = r"\s+(?:(?!(?:and|but|with|plus)\b)[^\s,.;!?]+\s+){0,3}?"
-_SEATS_TAKEN_BACK = re.compile(rf"{_NO}{_NEAR}{_SEATS}|{_SEATS}{_NEAR}{_NO}")
+_FEWER_SEATS = re.compile(
+    rf"\b(?:{_NOT_NEEDING}(?:(?:the|all|any)\s+)*"
+    rf"(?:(?:that|so|as|those|these|more|extra|additional|many|much)\s+)+{_SEATS}"
+    rf"|(?:{_NOT}\s+(?:that|so)|too)\s+many\s+{_SEATS}"
+    rf"|(?:fewer|less)\s+{_SEATS})\b"
+)
 _ORDINALS = {"first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5, "1st": 1, "2nd": 2}
 _ORDINALS |= {"3rd": 3, "4th": 4, "5th": 5}
 
@@ -320,7 +335,8 @@ def parse_preferences(text: str, facets: Facets, today: date) -> tuple[dict[str,
     if features:
         hard["features"] = features
     # Read here, before "no seat requirement" is taken for a rejection of the brand.
-    seats_taken_back = bool(_SEATS_TAKEN_BACK.search(scan.text))
+    seats_do_not_matter = bool(_SEATS_DO_NOT_MATTER.search(scan.text))
+    fewer_seats = bool(_FEWER_SEATS.search(scan.text))
 
     if re.search(r"\b(?:from a dealer|dealer only|dealers only|dealership)\b", scan.text):
         hard["seller_type"] = "dealer"
@@ -394,7 +410,11 @@ def parse_preferences(text: str, facets: Facets, today: date) -> tuple[dict[str,
     # --- constraints the buyer takes back ("forget the budget", "any fuel") ---
     # A value stated in the same message wins: "drop the budget to 20k" sets a budget.
     dropped = _dropped_fields(scan.text)
-    if seats_taken_back:
+    if fewer_seats and not seats_do_not_matter and "seats_min" not in dropped:
+        # The rules drop the seats. The empty default tells settle_seats that this
+        # was "fewer", which a brain may read as fewer than a car just shown.
+        soft["seats_min"] = None
+    if fewer_seats or seats_do_not_matter:
         dropped.append("seats_min")
     for field in dropped:
         hard.setdefault(
@@ -404,18 +424,32 @@ def parse_preferences(text: str, facets: Facets, today: date) -> tuple[dict[str,
     return hard, soft
 
 
-def people_to_carry(messages: list[str], facets: Facets, today: date) -> int | None:
-    """How many people the buyer said the car has to carry ("a family of four").
+def settle_seats(asked: int | None, messages: list[str], facets: Facets, today: date) -> int | None:
+    """The minimum number of seats: what a brain asked for, held to what the buyer said.
 
-    None once they have stated a number of seats themselves or taken the seats back.
+    Where the buyer was plain, their words decide and not the brain:
+    - seats they took back stay out, until they speak of seats or of how many people
+      there are again;
+    - a head count ("a family of four") is the number of seats when the brain leaves
+      the seats out.
+    A number of seats the buyer stated, and "fewer seats" without saying how many, are
+    for the brain to read: its answer stands.
     """
-    people = None
+    people: int | None = None
+    stated = taken_back = False
     for message in messages:
         hard, soft = parse_preferences(message, facets, today)
         if "seats_min" in hard:
-            return None
-        people = soft.get("seats_min", people)
-    return people
+            stated = hard["seats_min"] is not None
+            fewer = "seats_min" in soft and soft["seats_min"] is None
+            taken_back = not stated and not fewer
+            if not stated:
+                people = None
+        elif "seats_min" in soft and not stated:
+            people, taken_back = soft["seats_min"], False
+    if taken_back:
+        return None
+    return asked if asked is not None or stated else people
 
 
 def _dropped_fields(text: str) -> list[str]:
@@ -480,6 +514,10 @@ def merge_preferences(messages: list[str], facets: Facets, today: date) -> Searc
             floor, ceiling = hard.get(low), hard.get(high)
             if len(stated) == 1 and floor is not None and ceiling is not None and floor > ceiling:
                 del hard[high if stated == [low] else low]
+        # A head count given after the seats were taken back counts again.
+        again = message_soft.get("seats_min") is not None and "seats_min" not in message_hard
+        if again and hard.get("seats_min", 0) is None:
+            del hard["seats_min"]
         soft.update(message_soft)
     return SearchFilters.model_validate({**soft, **hard})
 

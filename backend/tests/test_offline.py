@@ -177,6 +177,18 @@ def test_seats_that_do_not_matter_stay_out_whatever_the_model_asks_for(facets, l
         "not that many seats, please",
         "too many seats, a normal car is fine",
         "fewer seats would do",
+        "we don't need a car with all those seats",
+        "we do not want a vehicle with that many seats",
+        "we don't need this many seats",
+        "we don't need a lot of seats",
+        # One person: a small car, or the same car with seats to spare.
+        "actually the car is just for me",
+        "it's only for me now",
+        "it will only be for me",
+        "the car is for me alone",
+        "I want a car just for myself",
+        "it's just me now, the kids have moved out",
+        "the car is only for one person",
     ],
 )
 def test_fewer_seats_are_for_the_model_to_work_out(facets, later):
@@ -196,6 +208,11 @@ def test_fewer_seats_are_for_the_model_to_work_out(facets, later):
         (["a family of six", "forget the seats", "at least 5 seats"], 5, 5, 5),
         # Until then they stay out, in every later turn.
         (["a family of six", "forget the seats", "under 30k please"], 6, None, None),
+        # A head count ended by "just for me" comes back the same way.
+        (["a family of six", "the car is just for me", "a family of six after all"], None, 6, 6),
+        # In one message, "just for me" wins over the head count, a stated number over both.
+        (["we are a family of six, but this car is just for me"], None, None, None),
+        (["a family of six", "7 seats, even though the car is just for me"], 7, 7, 7),
     ],
 )
 def test_taking_the_seats_back_lasts_until_the_buyer_speaks_of_them_again(
@@ -229,6 +246,16 @@ def test_taking_the_seats_back_lasts_until_the_buyer_speaks_of_them_again(
         "no diesel please, and room for two child seats",
         "no more than 90,000 km with comfortable seats",
         "not too expensive and with good seats",
+        # "Just me" that is not one person in the car.
+        "the car is just for me and the kids",
+        "it's only me and my wife and the four children",
+        "the car is not just for me",
+        "maybe it's just me, but number 2 looks expensive",
+        "can you check that just for me?",
+        "that is just for me to know",
+        "the heated seats are just for me",
+        # Driving alone most of the time still leaves the others to carry.
+        "I will mostly drive alone",
         # Equipment and the brand.
         "no leather seats",
         "heated seats would be nice",

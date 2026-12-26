@@ -157,6 +157,20 @@ async def test_once_the_buyer_wants_fewer_seats_the_model_decides(make_graph):
     assert state["requested_filters"]["seats_min"] == 5
 
 
+async def test_a_car_just_for_the_buyer_ends_the_head_count(make_graph):
+    # The model leaves the seats out. Without the buyer's sentence the head count
+    # would put them back in every search.
+    chat = await Conversation(make_graph(brain=brain_asking_for_seats(None))).start()
+    state = await chat.say("a van for our household of 6")
+    assert state["requested_filters"]["seats_min"] == 6
+
+    state = await chat.say("actually the car is just for me")
+    assert state["requested_filters"]["seats_min"] is None
+
+    state = await chat.say("under 30k please")
+    assert state["requested_filters"]["seats_min"] is None
+
+
 async def test_seats_the_buyer_took_back_stay_out_whatever_the_model_asks_for(make_graph):
     # The model keeps asking for five seats, as Claude did after agreeing to drop them.
     chat = await Conversation(make_graph(brain=brain_asking_for_seats(5))).start()

@@ -109,8 +109,8 @@ restart of the API and continues with the next message.
   ("a family of four") sets the minimum number of seats, and "the seats are not a
   priority" removes it, whatever the model asks for. Left to the model, the filter
   came and went from turn to turn, and once stayed after the model had agreed to
-  drop it. A number of seats the buyer names, and "fewer seats", are left to the
-  model.
+  drop it. A number of seats the buyer names, "fewer seats" and "the car is just
+  for me" are left to the model.
 - Price comparisons, mileage per year and similar facts are computed in code and
   handed to the model, so it interprets numbers instead of producing them.
 - In a report, a reliability claim must cite one of the supplied search results.
@@ -247,7 +247,7 @@ The ports are set in `.env` (`WEB_PORT`, `API_PORT`, `DB_PORT`).
 Checks:
 
 ```bash
-# backend: 238 tests, including ones against a real PostgreSQL database
+# backend: 261 tests, including ones against a real PostgreSQL database
 docker compose -f docker-compose.yml -f docker-compose.dev.yml \
   run --rm backend sh -c "ruff check . && ruff format --check . && pytest"
 

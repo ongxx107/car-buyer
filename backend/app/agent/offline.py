@@ -128,11 +128,25 @@ _SEATS_DO_NOT_MATTER = re.compile(
     r"|no\s+seat(?:s|ing)?\s+(?:count\s+)?(?:requirement|limit|minimum|restriction|preference)"
     r")\b"
 )
+_MANY = r"(?:that|this|so|as|those|these|more|extra|additional|many|much|a\s+lot\s+of|lots\s+of)"
 _FEWER_SEATS = re.compile(
-    rf"\b(?:{_NOT_NEEDING}(?:(?:the|all|any)\s+)*"
-    rf"(?:(?:that|so|as|those|these|more|extra|additional|many|much)\s+)+{_SEATS}"
+    rf"\b(?:{_NOT_NEEDING}(?:(?:an?\s+|the\s+)?(?:car|vehicle|one)\s+with\s+)?"
+    rf"(?:(?:the|all|any)\s+)*(?:{_MANY}\s+)+{_SEATS}"
     rf"|(?:{_NOT}\s+(?:that|so)|too)\s+many\s+{_SEATS}"
     rf"|(?:fewer|less)\s+{_SEATS})\b"
+)
+# "The car is just for me" ends a head count the same way: how many seats one person
+# wants is for the whole conversation to tell. "Just me and my wife" is more than one
+# person, and "maybe it's just me, but" is not about the car.
+_ONLY = r"(?:just|only|solely)"
+_ME = r"(?:me|myself|one\s+person)\b(?!\s*&|\s+(?:and|plus|with|or|to)\b)"
+_JUST_FOR_ME = re.compile(
+    rf"\b(?:car|vehicle)\s+{_ONLY}\s+for\s+{_ME}"
+    rf"|\b(?:is|was|be|(?:it|that|this|car|one)['’]?s)\s+(?:(?:now|really|actually)\s+)?"
+    rf"(?:{_ONLY}\s+for\s+{_ME}|for\s+{_ME}\s+(?:alone|only)\b)"
+    rf"|\b{_ONLY}\s+be\s+for\s+{_ME}"
+    rf"|\b{_ONLY}\s+{_ME}\s+(?:now|from\s+now\s+on|these\s+days|any\s?more|alone|driving"
+    r"|in\s+the\s+car)\b"
 )
 _ORDINALS = {"first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5, "1st": 1, "2nd": 2}
 _ORDINALS |= {"3rd": 3, "4th": 4, "5th": 5}
@@ -336,7 +350,7 @@ def parse_preferences(text: str, facets: Facets, today: date) -> tuple[dict[str,
         hard["features"] = features
     # Read here, before "no seat requirement" is taken for a rejection of the brand.
     seats_do_not_matter = bool(_SEATS_DO_NOT_MATTER.search(scan.text))
-    fewer_seats = bool(_FEWER_SEATS.search(scan.text))
+    fewer_seats = bool(_FEWER_SEATS.search(scan.text) or _JUST_FOR_ME.search(scan.text))
 
     if re.search(r"\b(?:from a dealer|dealer only|dealers only|dealership)\b", scan.text):
         hard["seller_type"] = "dealer"
@@ -412,7 +426,8 @@ def parse_preferences(text: str, facets: Facets, today: date) -> tuple[dict[str,
     dropped = _dropped_fields(scan.text)
     if fewer_seats and not seats_do_not_matter and "seats_min" not in dropped:
         # The rules drop the seats. The empty default tells settle_seats that this
-        # was "fewer", which a brain may read as fewer than a car just shown.
+        # was "fewer" or "just for me", which a brain may read as fewer than a car just
+        # shown, or as a small car.
         soft["seats_min"] = None
     if fewer_seats or seats_do_not_matter:
         dropped.append("seats_min")
@@ -432,8 +447,8 @@ def settle_seats(asked: int | None, messages: list[str], facets: Facets, today: 
       there are again;
     - a head count ("a family of four") is the number of seats when the brain leaves
       the seats out.
-    A number of seats the buyer stated, and "fewer seats" without saying how many, are
-    for the brain to read: its answer stands.
+    A number of seats the buyer stated, "fewer seats" without saying how many, and
+    "the car is just for me" are for the brain to read: its answer stands.
     """
     people: int | None = None
     stated = taken_back = False

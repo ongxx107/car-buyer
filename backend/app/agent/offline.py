@@ -89,21 +89,26 @@ _FIELD_NOUNS: dict[str, tuple[str, ...]] = {
     "equipment|extras|features": ("features",),
     "seller type|seller": ("seller_type",),
     "power|horsepower": ("power_min_kw",),
+    "seat count|number of seats|seats": ("seats_min",),
 }
 _DROP_TEMPLATES = (
     r"\b(?:forget|drop|remove|ignore|skip|scrap|never mind|nevermind)\s+(?:about\s+)?"
     r"(?:the\s+|my\s+|that\s+)?(?:min(?:imum)?\s+|max(?:imum)?\s+)?(?:{noun})\b(?!\s+to\b)",
     r"\bany\s+(?:{noun})\b",
     r"\bno\s+(?:{noun})\s+(?:limit|restriction|requirement|preference)\b",
-    r"\b(?:{noun})\s+(?:does\s*n[o']?t|doesnt|is\s*n[o']?t|is not|does not)\s+"
-    r"(?:matter|important)\b",
+    r"\b(?:{noun})\s+(?:(?:does|do)\s*n[o']?t|doesnt|dont|(?:is|are)\s*n[o']?t|is not|are not"
+    r"|does not|do not)\s+(?:matter|important)\b",
     r"\b(?:do\s*n[o']?t|do not)\s+care\s+about\s+(?:the\s+)?(?:{noun})\b",
 )
 _ANYWHERE = re.compile(r"\b(?:anywhere|all of germany|whole of germany|nationwide)\b")
 _ADDITIVE = re.compile(r"\b(?:too|also|as well|in addition|additionally)\b")
 _LIST_FIELDS = ("makes", "models", "body_types", "fuel_types", "features", "cities")
 
-_NUMBER_WORDS = {"two": 2, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9}
+_NUMBER_WORDS = {"two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8}
+_NUMBER_WORDS |= {"nine": 9}
+_COUNT = rf"(\d|{'|'.join(_NUMBER_WORDS)})"
+# How many people the car has to carry: "a family of four", "the five of us".
+_HEAD_COUNT = (rf"\b(?:family|household)\s+of\s+{_COUNT}\b", rf"\b{_COUNT}\s+of\s+us\b")
 _ORDINALS = {"first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5, "1st": 1, "2nd": 2}
 _ORDINALS |= {"3rd": 3, "4th": 4, "5th": 5}
 
@@ -134,6 +139,10 @@ def _number(raw: str, suffix: str | None) -> int:
     return round(value)
 
 
+def _count(raw: str) -> int:
+    return int(raw) if raw.isdigit() else _NUMBER_WORDS[raw]
+
+
 class _Scanner:
     """Finds patterns in a message and blanks them out so numbers are read only once."""
 
@@ -141,10 +150,11 @@ class _Scanner:
         self.original = text
         self.text = text.lower()
 
-    def take(self, pattern: str) -> re.Match[str] | None:
+    def take(self, pattern: str, group: int = 0) -> re.Match[str] | None:
+        """Find a pattern and blank it out, or only one of its groups."""
         match = re.search(pattern, self.text)
         if match:
-            start, end = match.span()
+            start, end = match.span(group)
             self.text = self.text[:start] + " " * (end - start) + self.text[end:]
         return match
 
@@ -199,10 +209,14 @@ def parse_preferences(text: str, facets: Facets, today: date) -> tuple[dict[str,
         value = _number(m[1], None)
         hard["power_min_kw"] = value if m[2] == "kw" else round(value * 0.7355)
 
-    if m := scan.take(r"\b(\d)\s*[- ]?\s*(?:seats?|seater|people|persons|passengers)\b"):
-        hard["seats_min"] = int(m[1])
-    elif m := scan.take(rf"\b({'|'.join(_NUMBER_WORDS)})[- ]?(?:seats?|seater)\b"):
-        hard["seats_min"] = _NUMBER_WORDS[m[1]]
+    if m := scan.take(rf"\b{_COUNT}\s*[- ]?\s*(?:seats?|seater|people|persons|passengers)\b"):
+        hard["seats_min"] = _count(m[1])
+    # A head count asks for as many seats unless the buyer states a number of seats
+    # themselves. Only the number is taken, so that "family" stays a usage hint.
+    for pattern in _HEAD_COUNT:
+        if m := scan.take(pattern, group=1):
+            soft["seats_min"] = _count(m[1])
+            break
 
     # --- model year ----------------------------------------------------------
     if m := scan.take(
@@ -373,6 +387,20 @@ def parse_preferences(text: str, facets: Facets, today: date) -> tuple[dict[str,
         )
 
     return hard, soft
+
+
+def people_to_carry(messages: list[str], facets: Facets, today: date) -> int | None:
+    """How many people the buyer said the car has to carry ("a family of four").
+
+    None once they have stated a number of seats themselves or taken the seats back.
+    """
+    people = None
+    for message in messages:
+        hard, soft = parse_preferences(message, facets, today)
+        if "seats_min" in hard:
+            return None
+        people = soft.get("seats_min", people)
+    return people
 
 
 def _dropped_fields(text: str) -> list[str]:

@@ -105,6 +105,8 @@ restart of the API and continues with the next message.
 - A listing the model "ranks" must be one of the candidates it was given. Invented
   or duplicated ids are dropped.
 - A listing number the model wants to inspect must be on screen.
+- A head count the buyer gives ("a family of four") sets the minimum number of
+  seats in code. Left to the model, that filter came and went from turn to turn.
 - Price comparisons, mileage per year and similar facts are computed in code and
   handed to the model, so it interprets numbers instead of producing them.
 - In a report, a reliability claim must cite one of the supplied search results.
@@ -241,7 +243,7 @@ The ports are set in `.env` (`WEB_PORT`, `API_PORT`, `DB_PORT`).
 Checks:
 
 ```bash
-# backend: 169 tests, including ones against a real PostgreSQL database
+# backend: 190 tests, including ones against a real PostgreSQL database
 docker compose -f docker-compose.yml -f docker-compose.dev.yml \
   run --rm backend sh -c "ruff check . && ruff format --check . && pytest"
 

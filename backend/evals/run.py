@@ -4,8 +4,8 @@
     python -m evals.run --brain claude --yes   # sends about 85 billed API requests
 
 The same two steps the graph runs are run here — `decide` on every message, then
-`extract_filters` — followed by the same normalisation, so the score reflects what
-the search would actually be given.
+`extract_filters` — followed by the same checks and normalisation, so the score
+reflects what the search would actually be given.
 """
 
 import argparse
@@ -18,10 +18,11 @@ from pathlib import Path
 from typing import Any
 
 from app.agent.brain import Brain, BrainError
+from app.agent.nodes import requested_filters
 from app.agent.offline import OfflineBrain
 from app.agent.schemas import FilterContext, Turn, TurnContext
 from app.config import get_settings
-from app.listings.filters import SearchFilters, normalize
+from app.listings.filters import SearchFilters
 from app.listings.models import Facets, summarise
 from app.seed.generator import generate_listings
 from evals.golden import Case, build_cases
@@ -67,10 +68,8 @@ async def extract(brain: Brain, case: Case, facets: Facets) -> SearchFilters:
         needs = decision.needs
         transcript.append(Turn("assistant", decision.reply))
 
-    extraction = await brain.extract_filters(
-        FilterContext(needs=needs, user_messages=list(case.messages), facets=facets, today=TODAY)
-    )
-    filters, _ = normalize(SearchFilters.model_validate(extraction.model_dump()), facets)
+    ctx = FilterContext(needs=needs, user_messages=list(case.messages), facets=facets, today=TODAY)
+    filters, _ = requested_filters(await brain.extract_filters(ctx), ctx)
     return filters
 
 

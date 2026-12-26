@@ -111,6 +111,30 @@ async def test_asking_about_a_listing_by_name_does_not_narrow_the_next_search(co
     assert wanted["mileage_max_km"] == 60_000
 
 
+async def test_a_head_count_sets_the_seats_whether_or_not_the_model_does(make_graph):
+    def brain(seats: int | None) -> ScriptedBrain:
+        search = TurnDecision(action="search", needs=["Family"], listing_number=None, reply="")
+        return ScriptedBrain(
+            decisions=[search, search],
+            filters=FilterExtraction.from_filters(SearchFilters(seats_min=seats)),
+            ranking=lambda ctx: Ranking(
+                summary="One.", picks=[RankedPick(listing_id=ctx.candidates[0].id, reason="Fits.")]
+            ),
+        )
+
+    chat = await Conversation(make_graph(brain=brain(None))).start()
+    state = await chat.say("an estate for our family of four")
+    assert state["requested_filters"]["seats_min"] == 4
+    assert state["filters"]["seats_min"] == 4
+    state = await chat.say("the number of seats doesn't matter")
+    assert state["requested_filters"]["seats_min"] is None
+
+    # A number of seats the model does set is the one that counts.
+    chat = await Conversation(make_graph(brain=brain(5))).start()
+    state = await chat.say("an estate for our family of four")
+    assert state["requested_filters"]["seats_min"] == 5
+
+
 async def test_relaxes_one_constraint_at_a_time_until_something_matches(make_graph, listings):
     def matcher(filters: SearchFilters):
         # Nothing matches while the search is limited to one city or has required equipment.

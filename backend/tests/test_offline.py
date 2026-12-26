@@ -6,6 +6,7 @@ from app.agent.offline import (
     merge_preferences,
     needs_from_filters,
     parse_preferences,
+    people_to_carry,
 )
 from app.agent.schemas import TurnContext
 from tests.conftest import TODAY
@@ -77,6 +78,71 @@ def test_explicit_constraints_are_extracted(facets, text, expected):
 def test_everyday_words_are_not_mistaken_for_brands_or_models(facets, text):
     hard, _ = parse_preferences(text, facets, TODAY)
     assert "makes" not in hard and "models" not in hard
+
+
+@pytest.mark.parametrize(
+    ("text", "seats"),
+    [
+        ("we are a family of four", 4),
+        ("room for the five of us", 5),
+        ("a household of 6", 6),
+        ("it has to carry six people", 6),
+        ("a family of five, but we need 7 seats", 7),
+        ("a family car", None),
+        ("we have three kids", None),
+    ],
+)
+def test_the_number_of_people_to_carry_is_a_seat_requirement(facets, text, seats):
+    assert merge_preferences([text], facets, TODAY).seats_min == seats
+
+
+@pytest.mark.parametrize(
+    "messages",
+    [
+        ["we are a family of five", "we need 7 seats"],
+        ["we need 7 seats", "we are a family of five"],
+    ],
+)
+def test_a_stated_number_of_seats_beats_the_head_count(facets, messages):
+    assert merge_preferences(messages, facets, TODAY).seats_min == 7
+
+
+@pytest.mark.parametrize(
+    "taken_back",
+    ["the number of seats doesn't matter", "the seats don't matter", "forget the seats"],
+)
+def test_the_buyer_can_take_the_seats_back(facets, taken_back):
+    assert merge_preferences(["a family of four", taken_back], facets, TODAY).seats_min is None
+    assert merge_preferences(["at least 7 seats", taken_back], facets, TODAY).seats_min is None
+
+
+def test_giving_up_equipment_with_seats_in_its_name_keeps_the_seat_count(facets):
+    wanted = merge_preferences(
+        ["a family of four", "forget the heated seats, leather seats don't matter"], facets, TODAY
+    )
+    assert wanted.seats_min == 4
+
+
+@pytest.mark.parametrize(
+    ("messages", "people"),
+    [
+        (["an estate for our family of four"], 4),
+        (["an SUV under 30k", "it is for the five of us"], 5),
+        (["a family car"], None),
+        (["a family of five", "we need 7 seats"], None),
+        (["we need 7 seats", "we are a family of five"], None),
+        (["a family of four", "the seats don't matter"], None),
+    ],
+)
+def test_people_to_carry_is_the_head_count_until_the_buyer_names_the_seats(
+    facets, messages, people
+):
+    assert people_to_carry(messages, facets, TODAY) == people
+
+
+def test_a_head_count_keeps_the_family_body_types(facets):
+    wanted = merge_preferences(["a car for our family of four"], facets, TODAY)
+    assert (wanted.seats_min, wanted.body_types) == (4, ["estate", "suv", "van"])
 
 
 def test_family_implies_roomy_body_types_only_until_the_buyer_names_one(facets):

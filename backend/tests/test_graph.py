@@ -115,7 +115,7 @@ def brain_asking_for_seats(seats: int | None) -> ScriptedBrain:
     """A model that searches on every message and always asks for this many seats."""
     search = TurnDecision(action="search", needs=["Family"], listing_number=None, reply="")
     return ScriptedBrain(
-        decisions=[search, search, search],
+        decisions=[search, search, search, search],
         filters=FilterExtraction.from_filters(SearchFilters(seats_min=seats)),
         ranking=lambda ctx: Ranking(
             summary="One.", picks=[RankedPick(listing_id=ctx.candidates[0].id, reason="Fits.")]
@@ -139,10 +139,13 @@ async def test_a_head_count_sets_the_seats_whether_or_not_the_model_does(make_gr
     assert state["requested_filters"]["seats_min"] == 5
 
 
-async def test_once_the_buyer_speaks_of_seats_again_the_model_decides(make_graph):
+async def test_once_the_buyer_takes_the_seats_back_the_model_decides(make_graph):
     brain = brain_asking_for_seats(None)
     chat = await Conversation(make_graph(brain=brain)).start()
     state = await chat.say("an estate for our family of four")
+    assert state["requested_filters"]["seats_min"] == 4
+
+    state = await chat.say("we need Isofix for two child seats")
     assert state["requested_filters"]["seats_min"] == 4
 
     state = await chat.say("we don't need that many seats")

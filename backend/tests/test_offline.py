@@ -141,32 +141,50 @@ def test_people_to_carry_is_the_head_count_until_the_buyer_names_the_seats(
 
 
 @pytest.mark.parametrize(
-    ("later", "people"),
+    "later",
     [
-        # Whatever the buyer says about seats next, the head count no longer speaks for them.
-        (["we don't need that many seats"], None),
-        (["seats are not a priority"], None),
-        (["no seat requirement"], None),
-        (["a six-seater would be too big"], None),
-        (["the rear seats must fold flat"], None),
-        # Equipment and the brand are not about how many seats there are.
-        (["heated seats would be nice"], 6),
-        (["leather seats and seat heating"], 6),
-        (["what about a Seat Leon"], 6),
-        (["under 30k please"], 6),
-        # A head count given after that counts again.
-        (["seats are not a priority", "no, we are a family of six after all"], 6),
+        "we don't need that many seats",
+        "we do not need so many seats",
+        "seats are not a priority",
+        "the seats aren't a priority for us",
+        "no seat requirement",
+        "fewer seats would do",
+        "not that many seats, please",
     ],
 )
-def test_people_to_carry_ends_when_the_buyer_speaks_of_seats_again(facets, later, people):
-    assert people_to_carry(["a family of six", *later], facets, TODAY) == people
+def test_a_no_close_to_the_seats_takes_them_back(facets, later):
+    assert merge_preferences(["a family of six", later], facets, TODAY).seats_min is None
+    assert merge_preferences(["at least 7 seats", later], facets, TODAY).seats_min is None
+    assert people_to_carry(["a family of six", later], facets, TODAY) is None
 
 
-def test_the_rules_keep_a_head_count_they_cannot_tell_was_taken_back(facets):
-    # They have no one to hand the question to, and would otherwise drop the seats
-    # when the buyer only asks for seats that fold flat.
-    wanted = merge_preferences(["a family of six", "seats are not a priority"], facets, TODAY)
-    assert wanted.seats_min == 6
+@pytest.mark.parametrize(
+    "later",
+    [
+        # Seats a family talks about without saying how many the car needs.
+        "we need Isofix for two child seats",
+        "room for three car seats in the back",
+        "the rear seats must fold flat",
+        "heated front seats please",
+        "comfortable seats for long trips",
+        # Questions.
+        "how many seats does number 2 have?",
+        "does the Touran have enough seats for us?",
+        "is the third row of seats removable?",
+        # A "no" that belongs to something else.
+        "no diesel please, and room for two child seats",
+        "no more than 90,000 km with comfortable seats",
+        "not too expensive and with good seats",
+        # Equipment and the brand.
+        "no leather seats",
+        "heated seats would be nice",
+        "what about a Seat Leon",
+        "under 30k please",
+    ],
+)
+def test_other_talk_about_seats_leaves_the_head_count_alone(facets, later):
+    assert merge_preferences(["a family of six", later], facets, TODAY).seats_min == 6
+    assert people_to_carry(["a family of six", later], facets, TODAY) == 6
 
 
 def test_a_head_count_keeps_the_family_body_types(facets):

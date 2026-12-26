@@ -109,10 +109,16 @@ _NUMBER_WORDS |= {"nine": 9}
 _COUNT = rf"(\d|{'|'.join(_NUMBER_WORDS)})"
 # How many people the car has to carry: "a family of four", "the five of us".
 _HEAD_COUNT = (rf"\b(?:family|household)\s+of\s+{_COUNT}\b", rf"\b{_COUNT}\s+of\s+us\b")
-# The singular alone would also be the brand: "what about a Seat Leon".
-_SEAT_TALK = re.compile(
-    r"\b(?:seats|seaters?|seating|seat\s+(?:count|requirement|limit|minimum))\b"
+# A "no" close to the seats takes them back: "we don't need that many seats", "seats
+# are not a priority". Child seats, seats that fold flat and questions about seats
+# stay clear of it, and so does the singular, which is also a brand ("a Seat Leon").
+_NO = (
+    r"\b(?:no|not|never|without|fewer|less|(?:that|so|too)\s+many"
+    r"|(?:do|does|did|is|are|was|were|would|should|need|wo|ca)n['’]?t)\b"
 )
+_SEATS = r"\b(?:seats|seaters?|seating|seat\s+(?:count|requirement|limit|minimum))\b"
+_NEAR = r"\s+(?:(?!(?:and|but|with|plus)\b)[^\s,.;!?]+\s+){0,3}?"
+_SEATS_TAKEN_BACK = re.compile(rf"{_NO}{_NEAR}{_SEATS}|{_SEATS}{_NEAR}{_NO}")
 _ORDINALS = {"first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5, "1st": 1, "2nd": 2}
 _ORDINALS |= {"3rd": 3, "4th": 4, "5th": 5}
 
@@ -313,6 +319,8 @@ def parse_preferences(text: str, facets: Facets, today: date) -> tuple[dict[str,
     features = _matching(scan, _FEATURE_WORDS, remove=True)
     if features:
         hard["features"] = features
+    # Read here, before "no seat requirement" is taken for a rejection of the brand.
+    seats_taken_back = bool(_SEATS_TAKEN_BACK.search(scan.text))
 
     if re.search(r"\b(?:from a dealer|dealer only|dealers only|dealership)\b", scan.text):
         hard["seller_type"] = "dealer"
@@ -385,7 +393,10 @@ def parse_preferences(text: str, facets: Facets, today: date) -> tuple[dict[str,
 
     # --- constraints the buyer takes back ("forget the budget", "any fuel") ---
     # A value stated in the same message wins: "drop the budget to 20k" sets a budget.
-    for field in _dropped_fields(scan.text):
+    dropped = _dropped_fields(scan.text)
+    if seats_taken_back:
+        dropped.append("seats_min")
+    for field in dropped:
         hard.setdefault(
             field, SearchFilters.model_fields[field].get_default(call_default_factory=True)
         )
@@ -397,26 +408,14 @@ def people_to_carry(messages: list[str], facets: Facets, today: date) -> int | N
     """How many people the buyer said the car has to carry ("a family of four").
 
     None once they have stated a number of seats themselves or taken the seats back.
-    None, too, once a later message speaks of seats in a way the rules cannot place
-    ("we don't need that many seats"): what the buyer then wants is for the brain to say.
     """
     people = None
     for message in messages:
         hard, soft = parse_preferences(message, facets, today)
         if "seats_min" in hard:
             return None
-        if "seats_min" in soft:
-            people = soft["seats_min"]
-        elif _speaks_of_seats(message):
-            people = None
+        people = soft.get("seats_min", people)
     return people
-
-
-def _speaks_of_seats(text: str) -> bool:
-    """Whether a message is about the seats themselves, not about seat equipment."""
-    scan = _Scanner(text)
-    _matching(scan, _FEATURE_WORDS, remove=True)
-    return bool(_SEAT_TALK.search(scan.text))
 
 
 def _dropped_fields(text: str) -> list[str]:
